@@ -2,6 +2,7 @@ import 'package:flutter/foundation.dart';
 
 import '../models/journal_entry.dart';
 import 'auth_service.dart';
+import 'daily_workout_service.dart';
 import 'database_service.dart';
 import 'progress_service.dart';
 
@@ -69,6 +70,9 @@ class JournalService extends ChangeNotifier {
         xp: 5,
         decisionMaking: 5,
       );
+      try {
+        await DailyWorkoutService.instance.recordJournalEntry();
+      } catch (_) {}
 
       notifyListeners();
       return entry;

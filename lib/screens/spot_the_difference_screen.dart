@@ -1,20 +1,25 @@
-import '../services/achievement_service.dart';
 import 'dart:async';
+import 'dart:math';
 
 import 'package:flutter/material.dart';
 import 'package:go_router/go_router.dart';
 import 'package:google_fonts/google_fonts.dart';
 
+import '../models/daily_workout.dart';
 import '../models/spot_the_difference.dart';
 import '../routes/app_router.dart';
+import '../services/achievement_service.dart';
 import '../services/exercise_scoring_service.dart';
+import '../services/personal_best_service.dart';
 import '../services/progress_service.dart';
 import '../services/sound_service.dart';
 import '../services/spot_the_difference_service.dart';
 import '../utils/app_colors.dart';
 import '../utils/app_constants.dart';
 import '../widgets/custom_button.dart';
+import '../widgets/game_hud.dart';
 import '../widgets/gym_card.dart';
+import '../widgets/tactile_fx.dart';
 
 enum SpotStage { intro, playing, results }
 
@@ -38,12 +43,19 @@ class _SpotTheDifferenceScreenState extends State<SpotTheDifferenceScreen> {
   late SpotDifferenceDifficulty _selectedDifficulty;
   StreamSubscription<AchievementItem>? _achievementSubscription;
   late List<SpotDifferenceChallenge> _allChallenges;
-  late int _selectedChallengeIndex;
+  int _selectedChallengeIndex = 0;
+  final Set<String> _recentChallengeIds = <String>{};
+  final Random _random = Random();
 
   SpotStage _stage = SpotStage.intro;
   final Set<String> _discoveredIds = <String>{};
   int _incorrectTaps = 0;
   int _remainingSeconds = 0;
+  int _focusStreak = 0;
+  int _bestFocusStreak = 0;
+  int _hintsRemaining = 2;
+  int _hintsUsed = 0;
+  bool _isPaused = false;
   bool _isSubmitting = false;
   bool _hasRecordedCompletion = false;
 
@@ -51,14 +63,42 @@ class _SpotTheDifferenceScreenState extends State<SpotTheDifferenceScreen> {
   DateTime? _sessionStartedAt;
   String? _attemptId;
   ExerciseScoreResult? _lastScoreResult;
+  PersonalBestDiff? _lastPbDiff;
   int _lastObservationGain = 0;
 
-  // Visual feedback markers for brief incorrect tap animation
+  // Visual feedback markers for brief incorrect tap & radar hint ring
   _TransientTapMarker? _lastIncorrectTap;
+  DifferenceTarget? _activeHintTarget;
   Timer? _markerFadeTimer;
+  Timer? _hintFadeTimer;
+  final FloatingBurstController _burstController = FloatingBurstController();
 
   SpotDifferenceChallenge get _currentChallenge =>
       _allChallenges[_selectedChallengeIndex];
+
+  int _pickRandomChallengeIndex(SpotDifferenceDifficulty difficulty) {
+    final tier = _allChallenges
+        .where((c) => c.difficulty == difficulty)
+        .toList();
+    final pool = tier.isEmpty ? _allChallenges : tier;
+    final unseen = pool
+        .where((c) => !_recentChallengeIds.contains(c.id))
+        .toList();
+    if (unseen.isEmpty) {
+      for (final c in pool) {
+        _recentChallengeIds.remove(c.id);
+      }
+      final currentId = _allChallenges[_selectedChallengeIndex].id;
+      final alternatives = pool.where((c) => c.id != currentId).toList();
+      final freshPool = alternatives.isEmpty ? pool : alternatives;
+      final chosen = freshPool[_random.nextInt(freshPool.length)];
+      _recentChallengeIds.add(chosen.id);
+      return _allChallenges.indexOf(chosen);
+    }
+    final chosen = unseen[_random.nextInt(unseen.length)];
+    _recentChallengeIds.add(chosen.id);
+    return _allChallenges.indexOf(chosen);
+  }
 
   @override
   void initState() {
@@ -67,12 +107,23 @@ class _SpotTheDifferenceScreenState extends State<SpotTheDifferenceScreen> {
         widget.initialDifficulty ?? SpotDifferenceDifficulty.easy;
     _allChallenges = SpotTheDifferenceService.getAllChallenges();
 
-    _selectedChallengeIndex = 0;
     if (widget.initialChallengeId != null) {
       final idx = _allChallenges.indexWhere(
         (c) => c.id == widget.initialChallengeId,
       );
-      if (idx >= 0) _selectedChallengeIndex = idx;
+      if (idx >= 0) {
+        _selectedChallengeIndex = idx;
+        if (widget.initialDifficulty == null) {
+          _selectedDifficulty = _allChallenges[idx].difficulty;
+        }
+        _recentChallengeIds.add(_allChallenges[idx].id);
+      } else {
+        _selectedChallengeIndex = _pickRandomChallengeIndex(
+          _selectedDifficulty,
+        );
+      }
+    } else {
+      _selectedChallengeIndex = _pickRandomChallengeIndex(_selectedDifficulty);
     }
     _achievementSubscription = AchievementService.instance.onAchievementUnlocked
         .listen((item) {
@@ -87,22 +138,37 @@ class _SpotTheDifferenceScreenState extends State<SpotTheDifferenceScreen> {
     _achievementSubscription?.cancel();
     _countdownTimer?.cancel();
     _markerFadeTimer?.cancel();
+    _hintFadeTimer?.cancel();
+    _burstController.dispose();
     super.dispose();
   }
 
-  void _startSession() {
+  void _startSession({bool preserveCurrentChallenge = false}) {
     _countdownTimer?.cancel();
     _markerFadeTimer?.cancel();
+    _hintFadeTimer?.cancel();
 
     final startedAt = DateTime.now();
     setState(() {
+      if (!preserveCurrentChallenge && widget.initialChallengeId == null) {
+        _selectedChallengeIndex = _pickRandomChallengeIndex(
+          _selectedDifficulty,
+        );
+      }
       _discoveredIds.clear();
       _incorrectTaps = 0;
+      _focusStreak = 0;
+      _bestFocusStreak = 0;
+      _hintsRemaining = 2;
+      _hintsUsed = 0;
+      _isPaused = false;
+      _activeHintTarget = null;
       _remainingSeconds = _selectedDifficulty.timeLimitSeconds;
       _sessionStartedAt = startedAt;
       _attemptId =
           'spot_${_currentChallenge.id}_${_selectedDifficulty.name}_${startedAt.microsecondsSinceEpoch}';
       _lastScoreResult = null;
+      _lastPbDiff = null;
       _lastObservationGain = 0;
       _isSubmitting = false;
       _hasRecordedCompletion = false;
@@ -124,6 +190,7 @@ class _SpotTheDifferenceScreenState extends State<SpotTheDifferenceScreen> {
         timer.cancel();
         return;
       }
+      if (_isPaused) return;
       if (_remainingSeconds <= 1) {
         timer.cancel();
         SoundService.instance.playPop();
@@ -133,11 +200,59 @@ class _SpotTheDifferenceScreenState extends State<SpotTheDifferenceScreen> {
       setState(() {
         _remainingSeconds -= 1;
       });
+      if (_remainingSeconds <= 5) {
+        SoundService.instance.playTimerTickUrgent();
+      }
+    });
+  }
+
+  Future<void> _handlePause() async {
+    if (_stage != SpotStage.playing || _isPaused) return;
+    setState(() => _isPaused = true);
+    final action = await showGamePauseDialog(
+      context,
+      gameTitle: 'Spot the Difference',
+    );
+    if (!mounted) return;
+    switch (action) {
+      case GamePauseAction.resume:
+        setState(() => _isPaused = false);
+        break;
+      case GamePauseAction.restart:
+        _startSession();
+        break;
+      case GamePauseAction.exit:
+        _returnToGames();
+        break;
+    }
+  }
+
+  void _triggerRadarHint() {
+    if (_stage != SpotStage.playing || _isPaused || _hintsRemaining <= 0) {
+      return;
+    }
+    final remaining = _currentChallenge.differences
+        .where((d) => !_discoveredIds.contains(d.id))
+        .toList();
+    if (remaining.isEmpty) return;
+
+    SoundService.instance.playNavigation();
+    final target = remaining.first;
+    _hintFadeTimer?.cancel();
+    setState(() {
+      _hintsRemaining -= 1;
+      _hintsUsed += 1;
+      _activeHintTarget = target;
+    });
+    _hintFadeTimer = Timer(const Duration(milliseconds: 2500), () {
+      if (mounted) {
+        setState(() => _activeHintTarget = null);
+      }
     });
   }
 
   void _handleImageTap(double normX, double normY, int panelIndex) {
-    if (_stage != SpotStage.playing || _isSubmitting) return;
+    if (_stage != SpotStage.playing || _isSubmitting || _isPaused) return;
 
     final challenge = _currentChallenge;
     final hit = challenge.findMatchingDifference(
@@ -147,9 +262,20 @@ class _SpotTheDifferenceScreenState extends State<SpotTheDifferenceScreen> {
     );
 
     if (hit != null) {
-      SoundService.instance.playConfirmation();
+      final nextStreak = _focusStreak + 1;
+      SoundService.instance.playComboHit(nextStreak);
+      _burstController.emit(
+        nextStreak >= 2 ? 'FOUND! x$nextStreak FOCUS' : 'DIFFERENCE SPOTTED',
+        color: nextStreak >= 3 ? AppColors.mathYellow : AppColors.brandLime,
+        icon: Icons.center_focus_strong_rounded,
+      );
       setState(() {
         _discoveredIds.add(hit.id);
+        _focusStreak = nextStreak;
+        _bestFocusStreak = max(_bestFocusStreak, nextStreak);
+        if (_activeHintTarget?.id == hit.id) {
+          _activeHintTarget = null;
+        }
       });
 
       // Check if all differences in this challenge have been discovered
@@ -158,9 +284,15 @@ class _SpotTheDifferenceScreenState extends State<SpotTheDifferenceScreen> {
         _finishSession(timedOut: false);
       }
     } else {
-      SoundService.instance.playPop();
+      SoundService.instance.playErrorBuzz();
+      _burstController.emit(
+        'NO DIFFERENCE HERE',
+        color: AppColors.errorRed,
+        icon: Icons.close_rounded,
+      );
       setState(() {
         _incorrectTaps += 1;
+        _focusStreak = 0;
         _lastIncorrectTap = _TransientTapMarker(
           x: normX,
           y: normY,
@@ -184,6 +316,7 @@ class _SpotTheDifferenceScreenState extends State<SpotTheDifferenceScreen> {
 
     _countdownTimer?.cancel();
     _markerFadeTimer?.cancel();
+    _hintFadeTimer?.cancel();
 
     setState(() {
       _isSubmitting = true;
@@ -199,7 +332,7 @@ class _SpotTheDifferenceScreenState extends State<SpotTheDifferenceScreen> {
       final result = ExerciseScoringService.scoreSpotTheDifference(
         totalDifferences: challenge.totalDifferences,
         discoveredDifferences: _discoveredIds.length,
-        incorrectTaps: _incorrectTaps,
+        incorrectTaps: _incorrectTaps + _hintsUsed,
         difficulty: _selectedDifficulty,
         durationSeconds: durationSeconds,
       );
@@ -218,9 +351,23 @@ class _SpotTheDifferenceScreenState extends State<SpotTheDifferenceScreen> {
         idempotencyKey: _attemptId,
       );
 
+      final allFound = _discoveredIds.length >= challenge.totalDifferences;
+      final pbDiff = await PersonalBestService.instance.recordOutcome(
+        exerciseType: 'spot_the_difference',
+        score: result.performanceScore,
+        accuracy: result.accuracy,
+        combo: _bestFocusStreak,
+        durationSeconds: allFound ? durationSeconds : null,
+        clearedSubId: allFound ? challenge.id : null,
+      );
+
       if (!mounted) return;
+      if (pbDiff.hasAnyRecord) {
+        SoundService.instance.playPersonalBestFanfare();
+      }
       setState(() {
         _lastScoreResult = result;
+        _lastPbDiff = pbDiff;
         _lastObservationGain = observationGain;
         _hasRecordedCompletion = true;
         _stage = SpotStage.results;
@@ -243,13 +390,11 @@ class _SpotTheDifferenceScreenState extends State<SpotTheDifferenceScreen> {
 
   void _nextChallenge() {
     _countdownTimer?.cancel();
+    final nextIdx = _pickRandomChallengeIndex(_selectedDifficulty);
     setState(() {
-      _selectedChallengeIndex =
-          (_selectedChallengeIndex + 1) % _allChallenges.length;
-      _discoveredIds.clear();
-      _incorrectTaps = 0;
-      _stage = SpotStage.intro;
+      _selectedChallengeIndex = nextIdx;
     });
+    _startSession(preserveCurrentChallenge: true);
   }
 
   void _returnToGames() {
@@ -270,6 +415,15 @@ class _SpotTheDifferenceScreenState extends State<SpotTheDifferenceScreen> {
           style: GoogleFonts.rajdhani(fontWeight: FontWeight.w700),
         ),
         centerTitle: true,
+        actions: [
+          if (_stage == SpotStage.playing)
+            IconButton(
+              key: const ValueKey('spot-pause-button'),
+              icon: const Icon(Icons.pause_circle_outline_rounded),
+              tooltip: 'Pause',
+              onPressed: _handlePause,
+            ),
+        ],
       ),
       body: SafeArea(
         child: AnimatedSwitcher(
@@ -290,7 +444,6 @@ class _SpotTheDifferenceScreenState extends State<SpotTheDifferenceScreen> {
   Widget _buildIntro() {
     final theme = Theme.of(context);
     final accent = AppColors.memoryBlue;
-    final challenge = _currentChallenge;
 
     return _PageScroll(
       key: const ValueKey('spot-intro'),
@@ -366,99 +519,8 @@ class _SpotTheDifferenceScreenState extends State<SpotTheDifferenceScreen> {
                 const SizedBox(height: 8),
                 _RuleBullet(
                   text:
-                      'Find all ${challenge.totalDifferences} differences before the clock expires.',
+                      'Each round deals a random scene from your chosen difficulty tier.',
                   color: accent,
-                ),
-              ],
-            ),
-          ),
-          const SizedBox(height: 20),
-
-          // Challenge Selection Card
-          Text('Selected Challenge', style: theme.textTheme.titleSmall),
-          const SizedBox(height: 10),
-          GymCard(
-            padding: const EdgeInsets.all(14),
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                Row(
-                  children: [
-                    Container(
-                      padding: const EdgeInsets.symmetric(
-                        horizontal: 8,
-                        vertical: 3,
-                      ),
-                      decoration: BoxDecoration(
-                        color: accent.withAlpha(24),
-                        borderRadius: BorderRadius.circular(6),
-                        border: Border.all(color: accent.withAlpha(90)),
-                      ),
-                      child: Text(
-                        challenge.themeTag.toUpperCase(),
-                        style: theme.textTheme.labelSmall?.copyWith(
-                          color: accent,
-                          fontWeight: FontWeight.w700,
-                        ),
-                      ),
-                    ),
-                    const Spacer(),
-                    Text(
-                      '${_selectedChallengeIndex + 1} of ${_allChallenges.length}',
-                      style: theme.textTheme.labelMedium?.copyWith(
-                        color: theme.brightness == Brightness.dark
-                            ? AppColors.textMutedDark
-                            : AppColors.textMutedLight,
-                      ),
-                    ),
-                  ],
-                ),
-                const SizedBox(height: 10),
-                Text(
-                  challenge.title,
-                  style: theme.textTheme.titleMedium?.copyWith(
-                    fontWeight: FontWeight.w700,
-                  ),
-                ),
-                const SizedBox(height: 4),
-                Text(
-                  challenge.description,
-                  style: theme.textTheme.bodySmall?.copyWith(
-                    color: theme.brightness == Brightness.dark
-                        ? AppColors.textSecondaryDark
-                        : AppColors.textSecondaryLight,
-                  ),
-                ),
-                const SizedBox(height: 12),
-                Row(
-                  mainAxisAlignment: MainAxisAlignment.spaceBetween,
-                  children: [
-                    OutlinedButton.icon(
-                      onPressed: _selectedChallengeIndex > 0
-                          ? () {
-                              SoundService.instance.playTap();
-                              setState(() {
-                                _selectedChallengeIndex--;
-                              });
-                            }
-                          : null,
-                      icon: const Icon(Icons.arrow_back_rounded, size: 16),
-                      label: const Text('Previous'),
-                    ),
-                    OutlinedButton.icon(
-                      onPressed:
-                          _selectedChallengeIndex < _allChallenges.length - 1
-                          ? () {
-                              SoundService.instance.playTap();
-                              setState(() {
-                                _selectedChallengeIndex++;
-                              });
-                            }
-                          : null,
-                      icon: const Icon(Icons.arrow_forward_rounded, size: 16),
-                      label: const Text('Next'),
-                    ),
-                  ],
                 ),
               ],
             ),
@@ -505,165 +567,203 @@ class _SpotTheDifferenceScreenState extends State<SpotTheDifferenceScreen> {
     final timerUrgent = _remainingSeconds <= 10;
     final accent = AppColors.memoryBlue;
 
-    return Column(
-      children: [
-        // Top HUD Telemetry Bar
-        Padding(
-          padding: const EdgeInsets.fromLTRB(16, 12, 16, 8),
-          child: Column(
-            children: [
-              Row(
-                children: [
-                  Expanded(
-                    child: Column(
-                      crossAxisAlignment: CrossAxisAlignment.start,
-                      children: [
-                        Text(
-                          challenge.title,
-                          maxLines: 1,
-                          overflow: TextOverflow.ellipsis,
-                          style: theme.textTheme.titleSmall?.copyWith(
-                            fontWeight: FontWeight.w700,
-                          ),
-                        ),
-                        const SizedBox(height: 2),
-                        Row(
-                          children: [
-                            Text(
-                              '${_selectedDifficulty.label} • Found $found of $total',
-                              style: theme.textTheme.labelSmall?.copyWith(
-                                color: accent,
-                                fontWeight: FontWeight.w600,
-                              ),
+    return FloatingBurstHost(
+      controller: _burstController,
+      child: Column(
+        children: [
+          // Top HUD Telemetry Bar
+          Padding(
+            padding: const EdgeInsets.fromLTRB(16, 12, 16, 8),
+            child: Column(
+              children: [
+                Row(
+                  children: [
+                    Expanded(
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                          Text(
+                            challenge.title,
+                            maxLines: 1,
+                            overflow: TextOverflow.ellipsis,
+                            style: theme.textTheme.titleSmall?.copyWith(
+                              fontWeight: FontWeight.w700,
                             ),
-                            if (_incorrectTaps > 0) ...[
-                              const SizedBox(width: 8),
+                          ),
+                          const SizedBox(height: 2),
+                          Wrap(
+                            spacing: 8,
+                            runSpacing: 2,
+                            crossAxisAlignment: WrapCrossAlignment.center,
+                            children: [
                               Text(
-                                '($_incorrectTaps mistakes)',
+                                '${_selectedDifficulty.label} • Found $found of $total',
                                 style: theme.textTheme.labelSmall?.copyWith(
-                                  color: AppColors.errorRed,
+                                  color: accent,
                                   fontWeight: FontWeight.w600,
                                 ),
                               ),
+                              if (_incorrectTaps > 0)
+                                Text(
+                                  '($_incorrectTaps mistakes)',
+                                  style: theme.textTheme.labelSmall?.copyWith(
+                                    color: AppColors.errorRed,
+                                    fontWeight: FontWeight.w600,
+                                  ),
+                                ),
                             ],
-                          ],
+                          ),
+                        ],
+                      ),
+                    ),
+                    const SizedBox(width: 8),
+                    _TimerBadge(
+                      seconds: _remainingSeconds,
+                      urgent: timerUrgent,
+                    ),
+                  ],
+                ),
+                const SizedBox(height: 8),
+                Row(
+                  children: [
+                    ComboBadge(combo: _focusStreak, label: 'FOCUS'),
+                    const Spacer(),
+                    Tooltip(
+                      message: 'Scan Assist Radar (-1 tap accuracy)',
+                      child: OutlinedButton.icon(
+                        key: const ValueKey('spot-radar-hint-button'),
+                        onPressed:
+                            _hintsRemaining > 0 && _activeHintTarget == null
+                            ? _triggerRadarHint
+                            : null,
+                        icon: const Icon(Icons.radar_rounded, size: 15),
+                        label: Text('Radar ($_hintsRemaining)'),
+                        style: OutlinedButton.styleFrom(
+                          padding: const EdgeInsets.symmetric(
+                            horizontal: 10,
+                            vertical: 5,
+                          ),
+                          minimumSize: Size.zero,
+                          tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+                        ),
+                      ),
+                    ),
+                  ],
+                ),
+                const SizedBox(height: 8),
+                ClipRRect(
+                  borderRadius: BorderRadius.circular(AppConstants.radiusSmall),
+                  child: LinearProgressIndicator(
+                    value: progress,
+                    minHeight: 6,
+                    backgroundColor: theme.brightness == Brightness.dark
+                        ? AppColors.surfaceContainerHigh
+                        : AppColors.borderLightClean,
+                    valueColor: const AlwaysStoppedAnimation<Color>(
+                      AppColors.accentEmerald,
+                    ),
+                  ),
+                ),
+              ],
+            ),
+          ),
+
+          // Interactive Dual Image Viewer
+          Expanded(
+            child: LayoutBuilder(
+              builder: (context, constraints) {
+                final isWide = constraints.maxWidth >= 720;
+
+                if (isWide) {
+                  return Padding(
+                    padding: const EdgeInsets.fromLTRB(16, 8, 16, 16),
+                    child: Row(
+                      crossAxisAlignment: CrossAxisAlignment.stretch,
+                      children: [
+                        Expanded(
+                          child: _InteractiveImagePanel(
+                            key: const ValueKey('spot-image-panel-a'),
+                            label: 'IMAGE A',
+                            assetPath: challenge.imageAssetA,
+                            aspectRatio: challenge.aspectRatio,
+                            discoveredDifferences: challenge.differences
+                                .where((d) => _discoveredIds.contains(d.id))
+                                .toList(),
+                            hintTarget: _activeHintTarget,
+                            transientTap: _lastIncorrectTap?.panelIndex == 0
+                                ? _lastIncorrectTap
+                                : null,
+                            onTapNormalized: (x, y) => _handleImageTap(x, y, 0),
+                          ),
+                        ),
+                        const SizedBox(width: 12),
+                        Expanded(
+                          child: _InteractiveImagePanel(
+                            key: const ValueKey('spot-image-panel-b'),
+                            label: 'IMAGE B',
+                            assetPath: challenge.imageAssetB,
+                            aspectRatio: challenge.aspectRatio,
+                            discoveredDifferences: challenge.differences
+                                .where((d) => _discoveredIds.contains(d.id))
+                                .toList(),
+                            hintTarget: _activeHintTarget,
+                            transientTap: _lastIncorrectTap?.panelIndex == 1
+                                ? _lastIncorrectTap
+                                : null,
+                            onTapNormalized: (x, y) => _handleImageTap(x, y, 1),
+                          ),
                         ),
                       ],
                     ),
-                  ),
-                  const SizedBox(width: 12),
-                  _TimerBadge(seconds: _remainingSeconds, urgent: timerUrgent),
-                ],
-              ),
-              const SizedBox(height: 8),
-              ClipRRect(
-                borderRadius: BorderRadius.circular(AppConstants.radiusSmall),
-                child: LinearProgressIndicator(
-                  value: progress,
-                  minHeight: 6,
-                  backgroundColor: theme.brightness == Brightness.dark
-                      ? AppColors.surfaceContainerHigh
-                      : AppColors.borderLightClean,
-                  valueColor: const AlwaysStoppedAnimation<Color>(
-                    AppColors.accentEmerald,
-                  ),
-                ),
-              ),
-            ],
+                  );
+                } else {
+                  return Padding(
+                    padding: const EdgeInsets.fromLTRB(16, 8, 16, 16),
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.stretch,
+                      children: [
+                        Expanded(
+                          child: _InteractiveImagePanel(
+                            key: const ValueKey('spot-image-panel-a'),
+                            label: 'IMAGE A',
+                            assetPath: challenge.imageAssetA,
+                            aspectRatio: challenge.aspectRatio,
+                            discoveredDifferences: challenge.differences
+                                .where((d) => _discoveredIds.contains(d.id))
+                                .toList(),
+                            hintTarget: _activeHintTarget,
+                            transientTap: _lastIncorrectTap?.panelIndex == 0
+                                ? _lastIncorrectTap
+                                : null,
+                            onTapNormalized: (x, y) => _handleImageTap(x, y, 0),
+                          ),
+                        ),
+                        const SizedBox(height: 8),
+                        Expanded(
+                          child: _InteractiveImagePanel(
+                            key: const ValueKey('spot-image-panel-b'),
+                            label: 'IMAGE B',
+                            assetPath: challenge.imageAssetB,
+                            aspectRatio: challenge.aspectRatio,
+                            discoveredDifferences: challenge.differences
+                                .where((d) => _discoveredIds.contains(d.id))
+                                .toList(),
+                            hintTarget: _activeHintTarget,
+                            transientTap: _lastIncorrectTap?.panelIndex == 1
+                                ? _lastIncorrectTap
+                                : null,
+                            onTapNormalized: (x, y) => _handleImageTap(x, y, 1),
+                          ),
+                        ),
+                      ],
+                    ),
+                  );
+                }
+              },
+            ),
           ),
-        ),
-
-        // Interactive Dual Image Viewer
-        Expanded(
-          child: LayoutBuilder(
-            builder: (context, constraints) {
-              final isWide = constraints.maxWidth >= 720;
-
-              if (isWide) {
-                return Padding(
-                  padding: const EdgeInsets.fromLTRB(16, 8, 16, 16),
-                  child: Row(
-                    crossAxisAlignment: CrossAxisAlignment.stretch,
-                    children: [
-                      Expanded(
-                        child: _InteractiveImagePanel(
-                          key: const ValueKey('spot-image-panel-a'),
-                          label: 'IMAGE A',
-                          assetPath: challenge.imageAssetA,
-                          aspectRatio: challenge.aspectRatio,
-                          discoveredDifferences: challenge.differences
-                              .where((d) => _discoveredIds.contains(d.id))
-                              .toList(),
-                          transientTap: _lastIncorrectTap?.panelIndex == 0
-                              ? _lastIncorrectTap
-                              : null,
-                          onTapNormalized: (x, y) => _handleImageTap(x, y, 0),
-                        ),
-                      ),
-                      const SizedBox(width: 12),
-                      Expanded(
-                        child: _InteractiveImagePanel(
-                          key: const ValueKey('spot-image-panel-b'),
-                          label: 'IMAGE B',
-                          assetPath: challenge.imageAssetB,
-                          aspectRatio: challenge.aspectRatio,
-                          discoveredDifferences: challenge.differences
-                              .where((d) => _discoveredIds.contains(d.id))
-                              .toList(),
-                          transientTap: _lastIncorrectTap?.panelIndex == 1
-                              ? _lastIncorrectTap
-                              : null,
-                          onTapNormalized: (x, y) => _handleImageTap(x, y, 1),
-                        ),
-                      ),
-                    ],
-                  ),
-                );
-              } else {
-                return Padding(
-                  padding: const EdgeInsets.fromLTRB(16, 8, 16, 16),
-                  child: Column(
-                    crossAxisAlignment: CrossAxisAlignment.stretch,
-                    children: [
-                      Expanded(
-                        child: _InteractiveImagePanel(
-                          key: const ValueKey('spot-image-panel-a'),
-                          label: 'IMAGE A',
-                          assetPath: challenge.imageAssetA,
-                          aspectRatio: challenge.aspectRatio,
-                          discoveredDifferences: challenge.differences
-                              .where((d) => _discoveredIds.contains(d.id))
-                              .toList(),
-                          transientTap: _lastIncorrectTap?.panelIndex == 0
-                              ? _lastIncorrectTap
-                              : null,
-                          onTapNormalized: (x, y) => _handleImageTap(x, y, 0),
-                        ),
-                      ),
-                      const SizedBox(height: 8),
-                      Expanded(
-                        child: _InteractiveImagePanel(
-                          key: const ValueKey('spot-image-panel-b'),
-                          label: 'IMAGE B',
-                          assetPath: challenge.imageAssetB,
-                          aspectRatio: challenge.aspectRatio,
-                          discoveredDifferences: challenge.differences
-                              .where((d) => _discoveredIds.contains(d.id))
-                              .toList(),
-                          transientTap: _lastIncorrectTap?.panelIndex == 1
-                              ? _lastIncorrectTap
-                              : null,
-                          onTapNormalized: (x, y) => _handleImageTap(x, y, 1),
-                        ),
-                      ),
-                    ],
-                  ),
-                );
-              }
-            },
-          ),
-        ),
-      ],
+        ],
+      ),
     );
   }
 
@@ -687,6 +787,7 @@ class _SpotTheDifferenceScreenState extends State<SpotTheDifferenceScreen> {
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
+          if (_lastPbDiff != null) PersonalBestBanner(diff: _lastPbDiff!),
           const SizedBox(height: 4),
           Align(
             child: _RoundIcon(
@@ -845,7 +946,8 @@ class _SpotTheDifferenceScreenState extends State<SpotTheDifferenceScreen> {
                   label: 'Replay Challenge',
                   icon: Icons.replay_rounded,
                   width: isStacked ? double.infinity : null,
-                  onPressed: _startSession,
+                  onPressed: () =>
+                      _startSession(preserveCurrentChallenge: true),
                 ),
                 CustomButton(
                   key: const ValueKey('spot-next-button'),
@@ -900,6 +1002,7 @@ class _InteractiveImagePanel extends StatelessWidget {
   final String assetPath;
   final double aspectRatio;
   final List<DifferenceTarget> discoveredDifferences;
+  final DifferenceTarget? hintTarget;
   final _TransientTapMarker? transientTap;
   final void Function(double normX, double normY) onTapNormalized;
 
@@ -909,6 +1012,7 @@ class _InteractiveImagePanel extends StatelessWidget {
     required this.assetPath,
     required this.aspectRatio,
     required this.discoveredDifferences,
+    this.hintTarget,
     required this.transientTap,
     required this.onTapNormalized,
   });
@@ -1010,6 +1114,25 @@ class _InteractiveImagePanel extends StatelessWidget {
                         child: _DiscoveredMarker(index: i + 1),
                       ),
 
+                    // Radar Hint Ring
+                    if (hintTarget != null)
+                      Positioned(
+                        left: offsetX + (hintTarget!.x * renderedW) - 26,
+                        top: offsetY + (hintTarget!.y * renderedH) - 26,
+                        child: Container(
+                          width: 52,
+                          height: 52,
+                          decoration: BoxDecoration(
+                            shape: BoxShape.circle,
+                            color: AppColors.mathYellow.withAlpha(32),
+                            border: Border.all(
+                              color: AppColors.mathYellow,
+                              width: 2.5,
+                            ),
+                          ),
+                        ),
+                      ),
+
                     // Transient Incorrect Tap Animation Marker
                     if (transientTap != null)
                       Positioned(
@@ -1059,52 +1182,73 @@ class _DiscoveredMarker extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     const ringColor = AppColors.accentEmerald;
-    return Container(
+    return SizedBox(
       width: 36,
       height: 36,
-      alignment: Alignment.center,
-      decoration: BoxDecoration(
-        shape: BoxShape.circle,
-        color: ringColor.withAlpha(45),
-        border: Border.all(color: ringColor, width: 2.2),
-        boxShadow: [
-          BoxShadow(
-            color: ringColor.withAlpha(120),
-            blurRadius: 8,
-            spreadRadius: 1,
+      child: Stack(
+        clipBehavior: Clip.none,
+        alignment: Alignment.center,
+        children: [
+          const Positioned(
+            left: -10,
+            top: -10,
+            child: SonarPulseRing(color: ringColor, size: 56),
+          ),
+          Container(
+            width: 36,
+            height: 36,
+            alignment: Alignment.center,
+            decoration: BoxDecoration(
+              shape: BoxShape.circle,
+              color: ringColor.withAlpha(45),
+              border: Border.all(color: ringColor, width: 2.2),
+              boxShadow: [
+                BoxShadow(
+                  color: ringColor.withAlpha(120),
+                  blurRadius: 8,
+                  spreadRadius: 1,
+                ),
+              ],
+            ),
+            child: Text(
+              '$index',
+              style: GoogleFonts.barlowCondensed(
+                color: Colors.white,
+                fontSize: 13,
+                fontWeight: FontWeight.w800,
+              ),
+            ),
           ),
         ],
-      ),
-      child: Text(
-        '$index',
-        style: GoogleFonts.barlowCondensed(
-          color: Colors.white,
-          fontSize: 13,
-          fontWeight: FontWeight.w800,
-        ),
       ),
     );
   }
 }
 
-// Transient Miss Marker (Red X)
+// Transient Miss Marker (Red X + Sonar Ring)
 class _MissMarker extends StatelessWidget {
   const _MissMarker();
 
   @override
   Widget build(BuildContext context) {
-    return Container(
+    return const SizedBox(
       width: 28,
       height: 28,
-      decoration: BoxDecoration(
-        shape: BoxShape.circle,
-        color: AppColors.errorRed.withAlpha(50),
-        border: Border.all(color: AppColors.errorRed, width: 1.8),
-      ),
-      child: const Icon(
-        Icons.close_rounded,
-        color: AppColors.errorRed,
-        size: 18,
+      child: Stack(
+        clipBehavior: Clip.none,
+        alignment: Alignment.center,
+        children: [
+          Positioned(
+            left: -12,
+            top: -12,
+            child: SonarPulseRing(
+              color: AppColors.errorRed,
+              isError: true,
+              size: 52,
+            ),
+          ),
+          Icon(Icons.close_rounded, color: AppColors.errorRed, size: 18),
+        ],
       ),
     );
   }

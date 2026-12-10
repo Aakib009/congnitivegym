@@ -393,8 +393,8 @@ void main() {
       // Verify User A's progress is restored accurately
       final profileARestored = ProgressService.instance.userProfile;
       expect(profileARestored.id, equals(userARes.user!.id));
-      // 95 score => 15 participation XP + 5 excellence bonus = 20 XP.
-      expect(profileARestored.totalXp, equals(20));
+      // 95 score (20 XP) + unlocked achievement fallback reward (50 XP) = 70 XP.
+      expect(profileARestored.totalXp, equals(70));
       expect(profileARestored.totalExercisesCompleted, equals(1));
       expect(profileARestored.creativityPoints, equals(15));
     });

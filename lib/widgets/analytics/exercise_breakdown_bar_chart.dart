@@ -17,6 +17,7 @@ class ExerciseBreakdownBarChart extends StatelessWidget {
       {'name': 'Story', 'count': breakdown.storyBuilder},
       {'name': 'Obs', 'count': breakdown.observationChallenge},
       {'name': 'Sequence', 'count': breakdown.sequenceMaster},
+      {'name': 'Spot', 'count': breakdown.spotTheDifference},
       {'name': 'Scenario', 'count': breakdown.scenarioLab},
       {'name': 'Debate', 'count': breakdown.debateArena},
     ];
@@ -99,7 +100,7 @@ class ExerciseBreakdownBarChart extends StatelessWidget {
                           style: TextStyle(
                             color: colorScheme.onSurface.withAlpha(180),
                             fontWeight: FontWeight.w600,
-                            fontSize: 11,
+                            fontSize: 10,
                           ),
                         ),
                       );
@@ -139,7 +140,7 @@ class ExerciseBreakdownBarChart extends StatelessWidget {
                   BarChartRodData(
                     toY: count,
                     color: color,
-                    width: 22,
+                    width: 18,
                     borderRadius: const BorderRadius.only(
                       topLeft: Radius.circular(6),
                       topRight: Radius.circular(6),

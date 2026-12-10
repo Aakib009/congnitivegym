@@ -1,12 +1,16 @@
 import 'package:flutter/material.dart';
+import '../models/daily_workout.dart';
 import '../models/story_model.dart';
 import '../services/exercise_scoring_service.dart';
+import '../services/personal_best_service.dart';
 import '../services/progress_service.dart';
+import '../services/sound_service.dart';
 import '../services/story_storage_service.dart';
 import '../services/word_generator_service.dart';
 import '../utils/app_colors.dart';
 import '../utils/app_constants.dart';
 import '../widgets/custom_button.dart';
+import '../widgets/game_hud.dart';
 import '../widgets/gym_card.dart';
 
 /// Screen implementing the Story Builder creativity exercise and story archive.
@@ -39,6 +43,7 @@ class _StoryBuilderScreenState extends State<StoryBuilderScreen> {
   DateTime? _writingStartedAt;
   String? _challengeAttemptId;
   ExerciseScoreResult? _lastScoreResult;
+  PersonalBestDiff? _lastPbDiff;
 
   @override
   void initState() {
@@ -171,6 +176,13 @@ class _StoryBuilderScreenState extends State<StoryBuilderScreen> {
         idempotencyKey: _challengeAttemptId,
       );
 
+      final pbDiff = await PersonalBestService.instance.recordOutcome(
+        exerciseType: 'story_builder',
+        score: result.performanceScore,
+        accuracy: result.accuracy,
+        durationSeconds: durationSeconds,
+      );
+
       final newStory = StoryModel(
         id: _challengeAttemptId ??
             DateTime.now().millisecondsSinceEpoch.toString(),
@@ -185,7 +197,13 @@ class _StoryBuilderScreenState extends State<StoryBuilderScreen> {
 
       if (mounted) {
           if (success) {
+            if (pbDiff.hasAnyRecord) {
+              SoundService.instance.playPersonalBestFanfare();
+            } else {
+              SoundService.instance.playRewardSuccess();
+            }
             setState(() {
+              _lastPbDiff = pbDiff;
               _hasCompletedCurrentChallenge = true;
             });
             await _loadSavedStories();
@@ -262,7 +280,9 @@ class _StoryBuilderScreenState extends State<StoryBuilderScreen> {
                   style: theme.textTheme.titleLarge,
                   textAlign: TextAlign.center,
                 ),
-                const SizedBox(height: 6),
+                const SizedBox(height: 8),
+                if (_lastPbDiff != null) PersonalBestBanner(diff: _lastPbDiff!),
+                const SizedBox(height: 4),
 
                 Text(
                   'You wove all three words into an original story.',
@@ -701,65 +721,126 @@ class _StoryBuilderScreenState extends State<StoryBuilderScreen> {
           const SizedBox(height: 20),
 
           // Editor & Word Counter Header
-          Row(
-            mainAxisAlignment: MainAxisAlignment.spaceBetween,
-            children: [
-              Text(
-                'Your story',
-                style: theme.textTheme.titleSmall,
-              ),
-              AnimatedContainer(
-                duration: AppConstants.animFast,
-                padding: const EdgeInsets.symmetric(
-                    horizontal: 10, vertical: 5),
-                decoration: BoxDecoration(
-                  color: isWordCountMet
-                      ? (isDark
-                          ? AppColors.surfaceContainerHigh
-                          : AppColors.surfaceLightClean)
-                      : (isDark
-                          ? AppColors.surfaceContainerLow
-                          : AppColors.surfaceLightClean),
-                  borderRadius: BorderRadius.circular(6),
-                  border: Border.all(
-                    color: isWordCountMet
-                        ? (isDark ? AppColors.brandLime : AppColors.primaryLimeLight)
-                        : (isDark
-                            ? AppColors.borderDark
-                            : AppColors.borderLightClean),
-                    width: 1.0,
+          Builder(
+            builder: (context) {
+              final tokens = _storyController.text
+                  .toLowerCase()
+                  .split(RegExp(r'\s+'))
+                  .where((w) => w.isNotEmpty)
+                  .toList();
+              final uniquePct = tokens.isEmpty
+                  ? 0
+                  : ((tokens.toSet().length / tokens.length) * 100).round();
+              final matchedWords = _currentWords
+                  .where((w) =>
+                      _storyController.text.toLowerCase().contains(w.toLowerCase()))
+                  .length;
+
+              return Wrap(
+                alignment: WrapAlignment.spaceBetween,
+                crossAxisAlignment: WrapCrossAlignment.center,
+                spacing: 8,
+                runSpacing: 6,
+                children: [
+                  Text(
+                    'Your story',
+                    style: theme.textTheme.titleSmall,
                   ),
-                ),
-                child: Row(
-                  mainAxisSize: MainAxisSize.min,
-                  children: [
-                    Icon(
-                      isWordCountMet
-                          ? Icons.check_circle_outline_rounded
-                          : Icons.edit_note_rounded,
-                      size: 15,
-                      color: isWordCountMet
-                          ? (isDark ? AppColors.brandLime : AppColors.primaryLimeLight)
-                          : (isDark
-                              ? AppColors.textMutedDark
-                              : AppColors.textMutedLight),
-                    ),
-                    const SizedBox(width: 5),
-                    Text(
-                      '$_wordCount / ${StoryBuilderScreen.minRequiredWords} words',
-                      style: theme.textTheme.labelSmall?.copyWith(
-                        fontWeight: FontWeight.w500,
-                        color: isWordCountMet
-                            ? (isDark ? AppColors.brandLime : AppColors.primaryLimeLight)
-                            : (isDark
-                                ? AppColors.textMutedDark
-                                : AppColors.textMutedLight),
+                  Wrap(
+                    spacing: 8,
+                    runSpacing: 6,
+                    children: [
+                      if (_wordCount > 0)
+                        Container(
+                          padding: const EdgeInsets.symmetric(
+                            horizontal: 8,
+                            vertical: 5,
+                          ),
+                          decoration: BoxDecoration(
+                            color: isDark
+                                ? AppColors.surfaceContainerLow
+                                : AppColors.surfaceLightClean,
+                            borderRadius: BorderRadius.circular(6),
+                            border: Border.all(
+                              color: isDark
+                                  ? AppColors.borderDark
+                                  : AppColors.borderLightClean,
+                            ),
+                          ),
+                          child: Text(
+                            '$matchedWords/${_currentWords.length} keys • $uniquePct% variety',
+                            style: theme.textTheme.labelSmall?.copyWith(
+                              color: isDark
+                                  ? AppColors.textSecondaryDark
+                                  : AppColors.textSecondaryLight,
+                              fontWeight: FontWeight.w500,
+                            ),
+                          ),
+                        ),
+                      AnimatedContainer(
+                        duration: AppConstants.animFast,
+                        padding: const EdgeInsets.symmetric(
+                          horizontal: 10,
+                          vertical: 5,
+                        ),
+                        decoration: BoxDecoration(
+                          color: isWordCountMet
+                              ? (isDark
+                                  ? AppColors.surfaceContainerHigh
+                                  : AppColors.surfaceLightClean)
+                              : (isDark
+                                  ? AppColors.surfaceContainerLow
+                                  : AppColors.surfaceLightClean),
+                          borderRadius: BorderRadius.circular(6),
+                          border: Border.all(
+                            color: isWordCountMet
+                                ? (isDark
+                                    ? AppColors.brandLime
+                                    : AppColors.primaryLimeLight)
+                                : (isDark
+                                    ? AppColors.borderDark
+                                    : AppColors.borderLightClean),
+                            width: 1.0,
+                          ),
+                        ),
+                        child: Row(
+                          mainAxisSize: MainAxisSize.min,
+                          children: [
+                            Icon(
+                              isWordCountMet
+                                  ? Icons.check_circle_outline_rounded
+                                  : Icons.edit_note_rounded,
+                              size: 15,
+                              color: isWordCountMet
+                                  ? (isDark
+                                      ? AppColors.brandLime
+                                      : AppColors.primaryLimeLight)
+                                  : (isDark
+                                      ? AppColors.textMutedDark
+                                      : AppColors.textMutedLight),
+                            ),
+                            const SizedBox(width: 5),
+                            Text(
+                              '$_wordCount / ${StoryBuilderScreen.minRequiredWords} words',
+                              style: theme.textTheme.labelSmall?.copyWith(
+                                fontWeight: FontWeight.w500,
+                                color: isWordCountMet
+                                    ? (isDark
+                                        ? AppColors.brandLime
+                                        : AppColors.primaryLimeLight)
+                                    : (isDark
+                                        ? AppColors.textMutedDark
+                                        : AppColors.textMutedLight),
+                              ),
+                            ),
+                          ],
+                        ),
                       ),
-                    ),
-                  ],
-                ),
-              ),
-            ],
+                    ],
+                  ),
+                ],
+              );
+            },
           ),
 
           const SizedBox(height: 10),

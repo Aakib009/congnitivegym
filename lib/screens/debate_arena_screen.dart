@@ -5,10 +5,11 @@ import '../models/debate_session.dart';
 import '../models/debate_topic.dart';
 import '../routes/app_router.dart';
 import '../services/debate_arena_service.dart';
+import '../services/personal_best_service.dart';
 import '../utils/app_colors.dart';
 import '../widgets/gym_card.dart';
 
-/// Screen listing curated debate topics in a two-column grid.
+/// Screen listing curated debate topics in a responsive grid.
 class DebateArenaScreen extends StatelessWidget {
   const DebateArenaScreen({super.key});
 
@@ -24,17 +25,24 @@ class DebateArenaScreen extends StatelessWidget {
       body: SafeArea(
         child: Padding(
           padding: const EdgeInsets.all(16.0),
-          child: GridView.builder(
-            itemCount: topics.length,
-            gridDelegate: const SliverGridDelegateWithFixedCrossAxisCount(
-              crossAxisCount: 2,
-              crossAxisSpacing: 12,
-              mainAxisSpacing: 12,
-              mainAxisExtent: 280,
-            ),
-            itemBuilder: (context, index) {
-              final topic = topics[index];
-              return _buildTopicGridCard(context, theme, topic);
+          child: LayoutBuilder(
+            builder: (context, constraints) {
+              final cols = constraints.maxWidth >= 1000
+                  ? 3
+                  : (constraints.maxWidth >= 560 ? 2 : 1);
+              return GridView.builder(
+                itemCount: topics.length,
+                gridDelegate: SliverGridDelegateWithFixedCrossAxisCount(
+                  crossAxisCount: cols,
+                  crossAxisSpacing: 12,
+                  mainAxisSpacing: 12,
+                  mainAxisExtent: 280,
+                ),
+                itemBuilder: (context, index) {
+                  final topic = topics[index];
+                  return _buildTopicGridCard(context, theme, topic);
+                },
+              );
             },
           ),
         ),
@@ -99,6 +107,17 @@ class DebateArenaScreen extends StatelessWidget {
                   ),
                 ),
               ),
+              if (PersonalBestService.instance
+                  .getRecord('debate_arena')
+                  .clearedSubIds
+                  .contains(topic.id)) ...[
+                const SizedBox(width: 6),
+                const Icon(
+                  Icons.verified_rounded,
+                  size: 16,
+                  color: AppColors.accentEmerald,
+                ),
+              ],
             ],
           ),
 

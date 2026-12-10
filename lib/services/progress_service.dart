@@ -1,3 +1,5 @@
+import 'dart:math' as math;
+
 import 'package:flutter/foundation.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
@@ -7,7 +9,11 @@ import '../models/user_profile.dart';
 import 'achievement_service.dart';
 import 'analytics_service.dart';
 import 'auth_service.dart';
+import 'daily_workout_service.dart';
 import 'exercise_scoring_service.dart';
+import 'personal_best_service.dart';
+import 'sequence_stats_service.dart';
+import 'streak_service.dart';
 
 /// Centralized service acting as the single source of truth for the user's cognitive progress.
 class ProgressService extends ChangeNotifier {
@@ -152,6 +158,12 @@ class ProgressService extends ChangeNotifier {
         }
       } catch (_) {}
 
+      try {
+        await DailyWorkoutService.instance.init(userId: 'guest');
+        await PersonalBestService.instance.init(userId: 'guest');
+        await SequenceStatsService.instance.init(userId: 'guest');
+      } catch (_) {}
+
       notifyListeners();
     }
   }
@@ -204,6 +216,12 @@ class ProgressService extends ChangeNotifier {
       }
     } catch (_) {}
 
+    try {
+      await DailyWorkoutService.instance.init(userId: userId);
+      await PersonalBestService.instance.init(userId: userId);
+      await SequenceStatsService.instance.init(userId: userId);
+    } catch (_) {}
+
     notifyListeners();
   }
 
@@ -242,6 +260,9 @@ class ProgressService extends ChangeNotifier {
     _inFlightCompletions.clear();
     _activeUserId = null;
     _userProfile = defaultInitialProfile(userId: 'guest', displayName: 'Guest');
+    DailyWorkoutService.instance.resetOnLogout();
+    PersonalBestService.instance.resetOnLogout();
+    SequenceStatsService.instance.resetOnLogout();
     notifyListeners();
   }
 
@@ -261,6 +282,19 @@ class ProgressService extends ChangeNotifier {
     int? bestStreak,
     List<String>? unlockedAchievements,
   }) async {
+    int? resolvedStreak = currentStreak;
+    int? resolvedBestStreak = bestStreak;
+    if (exercisesCompletedDelta > 0 && resolvedStreak == null) {
+      try {
+        final streakRes = await StreakService.instance.recordDailyActivity();
+        resolvedStreak = streakRes.newStreak;
+        resolvedBestStreak = math.max(
+          streakRes.bestStreak,
+          _userProfile.bestStreak,
+        );
+      } catch (_) {}
+    }
+
     final newCreativity = _userProfile.creativityPoints + creativityDelta;
     final newObservation = _userProfile.observationPoints + observationDelta;
     final newLogic = _userProfile.logicPoints + logicDelta;
@@ -292,8 +326,8 @@ class ProgressService extends ChangeNotifier {
       totalLessonsCompleted: newLessons,
       totalQuizzesCompleted: newQuizzes,
       totalWordsLearned: newWords,
-      currentStreak: currentStreak ?? _userProfile.currentStreak,
-      bestStreak: bestStreak ?? _userProfile.bestStreak,
+      currentStreak: resolvedStreak ?? _userProfile.currentStreak,
+      bestStreak: resolvedBestStreak ?? _userProfile.bestStreak,
       unlockedAchievements:
           unlockedAchievements ?? _userProfile.unlockedAchievements,
     );
@@ -408,6 +442,13 @@ class ProgressService extends ChangeNotifier {
         await markCompletionProcessed(idempotencyKey);
       }
 
+      try {
+        await DailyWorkoutService.instance.recordExerciseCompleted(
+          exerciseType: 'story_builder',
+          performanceScore: performanceScore,
+        );
+      } catch (_) {}
+
       AnalyticsService.instance.logExerciseCompletion(
         exerciseType: 'story_builder',
         xpEarned: xpEarned,
@@ -490,6 +531,13 @@ class ProgressService extends ChangeNotifier {
       if (idempotencyKey != null && idempotencyKey.isNotEmpty) {
         await markCompletionProcessed(idempotencyKey);
       }
+
+      try {
+        await DailyWorkoutService.instance.recordExerciseCompleted(
+          exerciseType: 'observation_challenge',
+          performanceScore: performanceScore,
+        );
+      } catch (_) {}
 
       AnalyticsService.instance.logExerciseCompletion(
         exerciseType: 'observation_challenge',
@@ -580,6 +628,13 @@ class ProgressService extends ChangeNotifier {
       if (idempotencyKey != null && idempotencyKey.isNotEmpty) {
         await markCompletionProcessed(idempotencyKey);
       }
+
+      try {
+        await DailyWorkoutService.instance.recordExerciseCompleted(
+          exerciseType: 'sequence_master',
+          performanceScore: performanceScore,
+        );
+      } catch (_) {}
 
       AnalyticsService.instance.logExerciseCompletion(
         exerciseType: 'sequence_master',
@@ -676,6 +731,13 @@ class ProgressService extends ChangeNotifier {
         await markCompletionProcessed(idempotencyKey);
       }
 
+      try {
+        await DailyWorkoutService.instance.recordExerciseCompleted(
+          exerciseType: 'spot_the_difference',
+          performanceScore: performanceScore,
+        );
+      } catch (_) {}
+
       AnalyticsService.instance.logExerciseCompletion(
         exerciseType: 'spot_the_difference',
         xpEarned: xpEarned,
@@ -747,6 +809,13 @@ class ProgressService extends ChangeNotifier {
         await markCompletionProcessed(idempotencyKey);
       }
 
+      try {
+        await DailyWorkoutService.instance.recordExerciseCompleted(
+          exerciseType: 'scenario_lab',
+          performanceScore: performanceScore,
+        );
+      } catch (_) {}
+
       AnalyticsService.instance.logExerciseCompletion(
         exerciseType: 'scenario_lab',
         xpEarned: xpEarned,
@@ -810,6 +879,13 @@ class ProgressService extends ChangeNotifier {
       if (idempotencyKey != null && idempotencyKey.isNotEmpty) {
         await markCompletionProcessed(idempotencyKey);
       }
+
+      try {
+        await DailyWorkoutService.instance.recordExerciseCompleted(
+          exerciseType: 'debate_arena',
+          performanceScore: performanceScore,
+        );
+      } catch (_) {}
 
       AnalyticsService.instance.logExerciseCompletion(
         exerciseType: 'debate_arena',

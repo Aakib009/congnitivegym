@@ -1,15 +1,19 @@
 import 'package:flutter/material.dart';
 import 'package:go_router/go_router.dart';
 
+import '../models/daily_workout.dart';
 import '../models/scenario_model.dart';
 import '../routes/app_router.dart';
 import '../services/exercise_scoring_service.dart';
+import '../services/personal_best_service.dart';
 import '../services/progress_service.dart';
 import '../services/scenario_lab_service.dart';
+import '../services/sound_service.dart';
 import '../services/tts_service.dart';
 import '../utils/app_colors.dart';
 import '../utils/app_constants.dart';
 import '../widgets/custom_button.dart';
+import '../widgets/game_hud.dart';
 import '../widgets/gym_card.dart';
 
 /// Redesigned Scenario Lab screen providing a calm, immersive, interactive story experience.
@@ -34,6 +38,7 @@ class _ScenarioLabScreenState extends State<ScenarioLabScreen> {
   String? _attemptId;
   bool _hasRecordedCompletion = false;
   ExerciseScoreResult? _lastScoreResult;
+  PersonalBestDiff? _lastPbDiff;
 
   @override
   void initState() {
@@ -63,10 +68,11 @@ class _ScenarioLabScreenState extends State<ScenarioLabScreen> {
           'scenario_${_currentScenario.id}_${_scenarioOpenedAt!.millisecondsSinceEpoch}';
       _hasRecordedCompletion = false;
       _lastScoreResult = null;
+      _lastPbDiff = null;
     });
   }
 
-  void _confirmChoice() {
+  Future<void> _confirmChoice() async {
     TtsService.instance.stop();
     if (_selectedOptionIndex != null) {
       // Record the completion exactly once per scenario. The scenarios are
@@ -87,16 +93,30 @@ class _ScenarioLabScreenState extends State<ScenarioLabScreen> {
         );
         _lastScoreResult = result;
 
-        ProgressService.instance.recordScenarioLabCompletion(
+        await ProgressService.instance.recordScenarioLabCompletion(
           performanceScore: result.performanceScore,
           durationSeconds: deliberationSeconds,
           idempotencyKey: _attemptId,
         );
+
+        _lastPbDiff = await PersonalBestService.instance.recordOutcome(
+          exerciseType: 'scenario_lab',
+          score: result.performanceScore,
+          durationSeconds: deliberationSeconds,
+          clearedSubId: _currentScenario.id,
+        );
       }
-      setState(() {
-        _hasConfirmedChoice = true;
-        _isNarrating = false;
-      });
+      if (mounted) {
+        if (_lastPbDiff?.hasAnyRecord == true) {
+          SoundService.instance.playPersonalBestFanfare();
+        } else {
+          SoundService.instance.playConfirmation();
+        }
+        setState(() {
+          _hasConfirmedChoice = true;
+          _isNarrating = false;
+        });
+      }
     }
   }
 
@@ -483,6 +503,7 @@ class _ScenarioLabScreenState extends State<ScenarioLabScreen> {
       key: const ValueKey('result_view'),
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
+        if (_lastPbDiff != null) PersonalBestBanner(diff: _lastPbDiff!),
         // Outcome chip
         Center(
           child: Container(
@@ -571,6 +592,76 @@ class _ScenarioLabScreenState extends State<ScenarioLabScreen> {
         ),
 
         const SizedBox(height: 12),
+
+        // 2b. Strategic Trade-offs (Strengths & Risks)
+        if (chosenOption.strengths.isNotEmpty ||
+            chosenOption.weaknesses.isNotEmpty) ...[
+          GymCard(
+            padding: const EdgeInsets.all(20),
+            borderRadius: 12.0,
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Text('Strategic trade-offs', style: theme.textTheme.titleSmall),
+                const SizedBox(height: 10),
+                if (chosenOption.strengths.isNotEmpty) ...[
+                  Text(
+                    'Strengths',
+                    style: theme.textTheme.labelMedium?.copyWith(
+                      color: AppColors.accentEmerald,
+                      fontWeight: FontWeight.w700,
+                    ),
+                  ),
+                  const SizedBox(height: 4),
+                  for (final s in chosenOption.strengths)
+                    Padding(
+                      padding: const EdgeInsets.only(bottom: 4),
+                      child: Row(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                          const Icon(
+                            Icons.add_circle_outline_rounded,
+                            size: 15,
+                            color: AppColors.accentEmerald,
+                          ),
+                          const SizedBox(width: 8),
+                          Expanded(child: Text(s, style: theme.textTheme.bodySmall)),
+                        ],
+                      ),
+                    ),
+                ],
+                if (chosenOption.weaknesses.isNotEmpty) ...[
+                  const SizedBox(height: 8),
+                  Text(
+                    'Trade-off risks',
+                    style: theme.textTheme.labelMedium?.copyWith(
+                      color: AppColors.eventOrange,
+                      fontWeight: FontWeight.w700,
+                    ),
+                  ),
+                  const SizedBox(height: 4),
+                  for (final w in chosenOption.weaknesses)
+                    Padding(
+                      padding: const EdgeInsets.only(bottom: 4),
+                      child: Row(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                          const Icon(
+                            Icons.warning_amber_rounded,
+                            size: 15,
+                            color: AppColors.eventOrange,
+                          ),
+                          const SizedBox(width: 8),
+                          Expanded(child: Text(w, style: theme.textTheme.bodySmall)),
+                        ],
+                      ),
+                    ),
+                ],
+              ],
+            ),
+          ),
+          const SizedBox(height: 12),
+        ],
 
         // 3. Reflection Card
         GymCard(

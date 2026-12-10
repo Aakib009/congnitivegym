@@ -1,21 +1,22 @@
+import 'package:cognitive_gym/models/sequence_master.dart';
+import 'package:cognitive_gym/models/spot_the_difference.dart';
 import 'package:cognitive_gym/routes/app_router.dart';
-import 'package:flutter/services.dart';
 import 'package:cognitive_gym/screens/account_screen.dart';
 import 'package:cognitive_gym/screens/achievements_screen.dart';
 import 'package:cognitive_gym/services/achievement_service.dart';
-import 'package:cognitive_gym/services/auth_service.dart';
 import 'package:cognitive_gym/services/database_service.dart';
-import 'package:cognitive_gym/services/exercise_scoring_service.dart';
 import 'package:cognitive_gym/services/progress_service.dart';
-import 'package:cognitive_gym/services/reward_manager.dart';
 import 'package:cognitive_gym/utils/app_theme.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:go_router/go_router.dart';
+import 'package:google_fonts/google_fonts.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import 'package:sqflite_common_ffi/sqflite_ffi.dart';
 
 void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
+  GoogleFonts.config.allowRuntimeFetching = false;
 
   setUpAll(() async {
     sqfliteFfiInit();
@@ -28,320 +29,239 @@ void main() {
   });
 
   setUp(() async {
-    TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
-        .setMockMethodCallHandler(
-      const MethodChannel('xyz.luan/audioplayers.global'),
-      (MethodCall methodCall) async => null,
-    );
-    TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
-        .setMockMethodCallHandler(
-      const MethodChannel('xyz.luan/audioplayers'),
-      (MethodCall methodCall) async => null,
-    );
     SharedPreferences.setMockInitialValues({});
-    await DatabaseService.instance.close();
-    await AuthService.instance.initialize();
+    AchievementService.instance.resetForTesting();
     await ProgressService.instance.init();
     await ProgressService.instance.resetProgress();
-    AchievementService.instance.resetForTesting();
     await AchievementService.instance.init();
-    await RewardManager.instance.init();
   });
 
-  group('PART 3: Achievement Tracking, Evaluation & Persistence Tests', () {
-    test('Initial state: zero achievements unlocked and progress accurate', () async {
-      final unlocked = await AchievementService.instance.getUnlockedAchievementIds();
-      expect(unlocked, isEmpty);
-      expect(AchievementService.instance.isUnlocked('first_lesson'), isFalse);
-      expect(AchievementService.instance.isUnlocked('first_perfect_lesson'), isFalse);
+  group('AchievementService Core Logic & Persistence Tests', () {
+    test('Catalog contains 25 unique achievements with valid metadata', () {
+      final all = AchievementService.allAchievements;
+      expect(all.length, equals(25));
 
-      final progress = AchievementService.instance.getProgress('first_lesson');
-      expect(progress, equals(0));
-    });
+      final ids = all.map((a) => a.id).toSet();
+      expect(ids.length, equals(all.length));
 
-    test('Test 1: Completing first lesson unlocks first_lesson achievement', () async {
-      expect(AchievementService.instance.isUnlocked('first_lesson'), isFalse);
-
-      // Record a lesson completion via RewardManager
-      final pts = await RewardManager.instance.awardLesson(
-        lessonId: 'test_lesson_1',
-      );
-
-      expect(pts, greaterThan(0));
-      expect(ProgressService.instance.userProfile.totalLessonsCompleted, equals(1));
-
-      // Achievement should now be unlocked automatically
-      expect(AchievementService.instance.isUnlocked('first_lesson'), isTrue);
-      expect(
-        ProgressService.instance.userProfile.unlockedAchievements,
-        contains('first_lesson'),
-      );
-      expect(AchievementService.instance.getProgress('first_lesson'), equals(1));
-    });
-
-    test('Test 2: Perfect score unlocks first_perfect_lesson achievement', () async {
-      expect(AchievementService.instance.isUnlocked('first_perfect_lesson'), isFalse);
-
-      // Record completion with 100% accuracy
-      await ProgressService.instance.recordObservationChallengeCompletion(
-        performanceScore: 100.0,
-        accuracy: 100.0,
-        durationSeconds: 30,
-        difficulty: ObservationDifficulty.hard,
-        idempotencyKey: 'test_obs_perfect',
-      );
-
-      expect(AchievementService.instance.isUnlocked('first_perfect_lesson'), isTrue);
-      expect(
-        ProgressService.instance.userProfile.unlockedAchievements,
-        contains('first_perfect_lesson'),
-      );
-    });
-
-    test('Test 3: Unlocking 5 distinct achievements unlocks high_five achievement', () async {
-      expect(AchievementService.instance.isUnlocked('high_five'), isFalse);
-
-      // Directly unlock 5 achievements
-      await AchievementService.instance.unlockAchievement('first_lesson');
-      await AchievementService.instance.unlockAchievement('speed_reader');
-      await AchievementService.instance.unlockAchievement('vocab_starter');
-      await AchievementService.instance.unlockAchievement('night_owl');
-      await AchievementService.instance.unlockAchievement('daily_trio');
-
-      final unlocked = await AchievementService.instance.getUnlockedAchievementIds();
-      // Should contain the 5 manually unlocked plus 'high_five'
-      expect(unlocked.length, greaterThanOrEqualTo(5));
-      expect(AchievementService.instance.isUnlocked('high_five'), isTrue);
-    });
-
-    test('Test 4: Unlocking 10 achievements unlocks perfect_ten achievement', () async {
-      expect(AchievementService.instance.isUnlocked('perfect_ten'), isFalse);
-
-      final allIds = AchievementService.allAchievements.map((a) => a.id).toList();
-      for (int i = 0; i < 9; i++) {
-        await AchievementService.instance.unlockAchievement(allIds[i]);
+      for (final item in all) {
+        expect(item.title, isNotEmpty);
+        expect(item.description, isNotEmpty);
+        expect(item.emoji, isNotEmpty);
+        expect(item.category, isNotEmpty);
+        expect(item.unlockCondition, isNotEmpty);
+        expect(item.pointsReward, greaterThan(0));
+        expect(item.targetProgress, greaterThan(0));
       }
-      expect(AchievementService.instance.isUnlocked('perfect_ten'), isFalse);
-
-      // 10th achievement unlocked
-      await AchievementService.instance.unlockAchievement(allIds[9]);
-      expect(AchievementService.instance.isUnlocked('perfect_ten'), isTrue);
     });
 
-    test('Test 5: Vocabulary achievements unlock at 10, 50, and 100 words learned', () async {
-      expect(AchievementService.instance.isUnlocked('vocab_starter'), isFalse);
-      expect(AchievementService.instance.isUnlocked('vocab_builder'), isFalse);
-      expect(AchievementService.instance.isUnlocked('word_master'), isFalse);
+    test('First completion unlocks first_step and prevents duplicate XP rewards', () async {
+      expect(AchievementService.instance.isUnlocked('first_step'), isFalse);
+      final xpBefore = ProgressService.instance.userProfile.totalXp;
 
-      // Award 10 words
-      await RewardManager.instance.awardWords(count: 10);
-      expect(ProgressService.instance.userProfile.wordsLearnedCount, equals(10));
-      expect(AchievementService.instance.isUnlocked('vocab_starter'), isTrue);
-      expect(AchievementService.instance.isUnlocked('vocab_builder'), isFalse);
+      final exerciseXp = await ProgressService.instance.recordScenarioLabCompletion(
+        performanceScore: 80,
+        durationSeconds: 15,
+        idempotencyKey: 'ach_sys_first_step',
+      );
 
-      // Award 40 more words -> total 50
-      await RewardManager.instance.awardWords(count: 40);
-      expect(ProgressService.instance.userProfile.wordsLearnedCount, equals(50));
-      expect(AchievementService.instance.isUnlocked('vocab_builder'), isTrue);
-      expect(AchievementService.instance.isUnlocked('word_master'), isFalse);
+      expect(AchievementService.instance.isUnlocked('first_step'), isTrue);
+      expect(AchievementService.instance.getUnlockDate('first_step'), isNotNull);
+      expect(
+        AchievementService.instance.getUnlockedAchievementIds(),
+        completion(contains('first_step')),
+      );
 
-      // Award 50 more words -> total 100
-      await RewardManager.instance.awardWords(count: 50);
-      expect(ProgressService.instance.userProfile.wordsLearnedCount, equals(100));
-      expect(AchievementService.instance.isUnlocked('word_master'), isTrue);
+      // Total XP should include exercise XP + 50 XP reward for first_step.
+      expect(
+        ProgressService.instance.userProfile.totalXp,
+        equals(xpBefore + exerciseXp + 50),
+      );
+
+      // Re-unlocking or re-evaluating does not grant extra XP.
+      final xpAfterFirstUnlock = ProgressService.instance.userProfile.totalXp;
+      final duplicatePoints = await AchievementService.instance.unlockAchievement(
+        'first_step',
+      );
+      final reEval = await AchievementService.instance.evaluateAchievements();
+
+      expect(duplicatePoints, equals(0));
+      expect(reEval.any((a) => a.id == 'first_step'), isFalse);
+      expect(
+        ProgressService.instance.userProfile.totalXp,
+        equals(xpAfterFirstUnlock),
+      );
     });
 
-    test('Test 6: Streaks of 3, 7, and 30 unlock respective streak achievements', () async {
-      expect(AchievementService.instance.isUnlocked('streak_3'), isFalse);
-      expect(AchievementService.instance.isUnlocked('streak_7'), isFalse);
-      expect(AchievementService.instance.isUnlocked('streak_30'), isFalse);
+    test('Profile milestone achievements sharp_eye, xp_hunter, rising_star evaluate accurately', () async {
+      final base = ProgressService.instance.userProfile.copyWith(
+        observationPoints: 49,
+        totalXp: 999,
+        level: 9,
+      );
 
-      // Streak = 3
-      ProgressService.instance.userProfile.currentStreak = 3;
-      await AchievementService.instance.evaluateProgress(ProgressService.instance.userProfile);
-      expect(AchievementService.instance.isUnlocked('streak_3'), isTrue);
-      expect(AchievementService.instance.isUnlocked('streak_7'), isFalse);
+      expect(AchievementService.instance.getProgress('sharp_eye', base), 49);
+      expect(AchievementService.instance.getProgress('xp_hunter', base), 999);
+      expect(AchievementService.instance.getProgress('rising_star', base), 9);
 
-      // Streak = 7
-      ProgressService.instance.userProfile.currentStreak = 7;
-      await AchievementService.instance.evaluateProgress(ProgressService.instance.userProfile);
-      expect(AchievementService.instance.isUnlocked('streak_7'), isTrue);
-      expect(AchievementService.instance.isUnlocked('streak_30'), isFalse);
+      final beforeThreshold = await AchievementService.instance.evaluateAchievements(
+        userProfile: base,
+      );
+      expect(beforeThreshold, isEmpty);
+      expect(AchievementService.instance.isUnlocked('sharp_eye'), isFalse);
+      expect(AchievementService.instance.isUnlocked('xp_hunter'), isFalse);
+      expect(AchievementService.instance.isUnlocked('rising_star'), isFalse);
 
-      // Streak = 30
-      ProgressService.instance.userProfile.currentStreak = 30;
-      await AchievementService.instance.evaluateProgress(ProgressService.instance.userProfile);
-      expect(AchievementService.instance.isUnlocked('streak_30'), isTrue);
+      final reached = base.copyWith(
+        observationPoints: 50,
+        totalXp: 1000,
+        level: 10,
+      );
+      final unlocked = await AchievementService.instance.evaluateAchievements(
+        userProfile: reached,
+      );
+      final unlockedIds = unlocked.map((a) => a.id).toSet();
+
+      expect(unlockedIds, containsAll(<String>['sharp_eye', 'xp_hunter', 'rising_star']));
+      expect(AchievementService.instance.isUnlocked('sharp_eye'), isTrue);
+      expect(AchievementService.instance.isUnlocked('xp_hunter'), isTrue);
+      expect(AchievementService.instance.isUnlocked('rising_star'), isTrue);
     });
 
-    test('Test 7: Completing a course unlocks course_complete achievement', () async {
-      expect(AchievementService.instance.isUnlocked('course_complete'), isFalse);
+    test('Game-specific progress unlocks pattern_apprentice and sharp_eyes and persists across restart', () async {
+      final emittedIds = <String>[];
+      final sub = AchievementService.instance.onAchievementUnlocked.listen(
+        (item) => emittedIds.add(item.id),
+      );
 
-      await RewardManager.instance.awardCourse(courseId: 'course_memory_101');
-      expect(ProgressService.instance.userProfile.totalCoursesCompleted, equals(1));
-      expect(AchievementService.instance.isUnlocked('course_complete'), isTrue);
-    });
+      await ProgressService.instance.recordSequenceMasterCompletion(
+        performanceScore: 85,
+        accuracy: 85,
+        durationSeconds: 30,
+        difficulty: SequenceMasterDifficulty.medium,
+        correctAnswers: 8,
+        idempotencyKey: 'ach_sys_sm_1',
+      );
+      await ProgressService.instance.recordSpotTheDifferenceCompletion(
+        performanceScore: 90,
+        accuracy: 90,
+        durationSeconds: 25,
+        difficulty: SpotDifferenceDifficulty.easy,
+        differencesFound: 10,
+        idempotencyKey: 'ach_sys_std_1',
+      );
 
-    test('Test 8: Unlocking an achievement awards its defined XP reward once (idempotent)', () async {
-      final initialXp = ProgressService.instance.userProfile.totalXp;
+      await Future<void>.delayed(Duration.zero);
 
-      // Unlock 'first_lesson' (reward: 15 XP)
-      final pts1 = await AchievementService.instance.unlockAchievement('first_lesson');
-      expect(pts1, equals(15));
-      expect(ProgressService.instance.userProfile.totalXp, equals(initialXp + 15));
+      expect(AchievementService.instance.isUnlocked('pattern_apprentice'), isTrue);
+      expect(AchievementService.instance.isUnlocked('sharp_eyes'), isTrue);
+      expect(emittedIds, containsAll(<String>['pattern_apprentice', 'sharp_eyes']));
 
-      // Attempt to unlock again
-      final pts2 = await AchievementService.instance.unlockAchievement('first_lesson');
-      expect(pts2, equals(0));
-      expect(ProgressService.instance.userProfile.totalXp, equals(initialXp + 15));
-    });
-
-    test('Test 9: Persistence in SQLite across service re-initialization', () async {
-      await AchievementService.instance.unlockAchievement('first_lesson');
-      await AchievementService.instance.unlockAchievement('vocab_starter');
-
-      // Verify in DB directly
-      final dbRecords = await DatabaseService.instance.getUnlockedAchievements();
-      expect(dbRecords.length, equals(2));
-
-      // Re-initialize AchievementService from SQLite
+      // Simulate restart by resetting in-memory cache and re-initializing.
       AchievementService.instance.resetForTesting();
-      expect(AchievementService.instance.unlockedAchievementsCount, equals(0));
-
+      expect(AchievementService.instance.isInitialized, isFalse);
       await AchievementService.instance.init();
-      expect(AchievementService.instance.unlockedAchievementsCount, equals(2));
-      expect(AchievementService.instance.isUnlocked('first_lesson'), isTrue);
-      expect(AchievementService.instance.isUnlocked('vocab_starter'), isTrue);
+
+      expect(AchievementService.instance.isUnlocked('pattern_apprentice'), isTrue);
+      expect(AchievementService.instance.isUnlocked('sharp_eyes'), isTrue);
+      expect(AchievementService.instance.getProgress('sequence_specialist'), equals(8));
+
+      await sub.cancel();
     });
   });
 
-  group('PART 1 & PART 2: AccountScreen & Dedicated AchievementsScreen Widget Tests', () {
-    testWidgets('AccountScreen renders Achievement Showcase with progress bar and stats',
-        (WidgetTester tester) async {
-      tester.view.physicalSize = const Size(800, 1400);
+  group('AchievementsScreen UI & Navigation Tests', () {
+    testWidgets('Filter tabs All, Unlocked, and Locked filter achievement cards cleanly', (
+      WidgetTester tester,
+    ) async {
+      tester.view.physicalSize = const Size(1280, 1200);
       tester.view.devicePixelRatio = 1.0;
-      addTearDown(tester.view.resetPhysicalSize);
+      addTearDown(() {
+        tester.view.resetPhysicalSize();
+        tester.view.resetDevicePixelRatio();
+      });
 
-      await tester.pumpWidget(
-        MaterialApp(
-          theme: AppTheme.lightTheme,
-          home: const AccountScreen(),
-        ),
+      await AchievementService.instance.unlockAchievement(
+        'first_step',
+        awardXp: false,
       );
-      await tester.pumpAndSettle();
-
-      // Verify Achievement Section Header
-      expect(find.text('Achievements'), findsWidgets);
-      expect(find.text('Explore Achievements'), findsOneWidget);
-
-      // Verify Unlocked count pill and points are displayed
-      expect(find.textContaining('Unlocked'), findsWidgets);
-      expect(find.textContaining('pts'), findsWidgets);
-    });
-
-    testWidgets('AchievementsScreen renders clean status filters and authentic achievement cards',
-        (WidgetTester tester) async {
-      tester.view.physicalSize = const Size(800, 1600);
-      tester.view.devicePixelRatio = 1.0;
-      addTearDown(tester.view.resetPhysicalSize);
 
       await tester.pumpWidget(
         MaterialApp(
-          theme: AppTheme.lightTheme,
+          theme: AppTheme.darkTheme,
           home: const AchievementsScreen(),
         ),
       );
       await tester.pumpAndSettle();
 
-      // Header
       expect(find.text('Achievements'), findsOneWidget);
-
-      // Simplified Filter tabs: only All, Unlocked, Locked
-      expect(find.text('All'), findsOneWidget);
-      expect(find.text('Unlocked'), findsOneWidget);
-      expect(find.text('Locked'), findsOneWidget);
-
-      // Verify Milestone Journey section is removed
-      expect(find.text('Milestone Journey'), findsNothing);
-      expect(find.text('Every milestone tells a story.'), findsNothing);
-
-      // Verify authentic achievements are rendered
       expect(find.text('First Step'), findsOneWidget);
-      expect(find.text('Word Collector'), findsOneWidget);
-      expect(find.text('Beginner Graduate'), findsOneWidget);
-      expect(find.text('Hidden Achievement'), findsWidgets);
-    });
+      expect(find.text('Sharp-eye'), findsOneWidget);
 
-    testWidgets('AchievementsScreen interactive filtering by status (All, Unlocked, Locked)',
-        (WidgetTester tester) async {
-      tester.view.physicalSize = const Size(800, 1600);
-      tester.view.devicePixelRatio = 1.0;
-      addTearDown(tester.view.resetPhysicalSize);
-
-      // Unlock 1 achievement
-      await AchievementService.instance.unlockAchievement('first_lesson');
-
-      await tester.pumpWidget(
-        MaterialApp(
-          theme: AppTheme.lightTheme,
-          home: const AchievementsScreen(),
-        ),
-      );
-      await tester.pumpAndSettle();
-
-      // Tap 'Unlocked' filter tab
+      // Filter to Unlocked: only First Step should appear (Sharp-eye is locked).
       await tester.tap(find.byKey(const Key('filter_tab_unlocked')));
       await tester.pumpAndSettle();
 
-      // 'First Step' must be visible
       expect(find.text('First Step'), findsOneWidget);
+      expect(find.text('Sharp-eye'), findsNothing);
 
-      // Tap 'Locked' filter tab
+      // Filter to Locked: Sharp-eye appears, First Step disappears.
       await tester.tap(find.byKey(const Key('filter_tab_locked')));
       await tester.pumpAndSettle();
 
-      // 'First Step' must NOT be visible under locked filter
       expect(find.text('First Step'), findsNothing);
+      expect(find.text('Sharp-eye'), findsOneWidget);
 
-      // Tap 'All' filter tab
+      // Back to All: both appear again.
       await tester.tap(find.byKey(const Key('filter_tab_all')));
       await tester.pumpAndSettle();
 
-      // 'First Step' must be visible again under All
       expect(find.text('First Step'), findsOneWidget);
-      expect(find.text('Word Collector'), findsOneWidget);
+      expect(find.text('Sharp-eye'), findsOneWidget);
+      expect(tester.takeException(), isNull);
     });
 
-    testWidgets('Navigation: Tapping Explore Achievements on AccountScreen opens AchievementsScreen',
-        (WidgetTester tester) async {
-      tester.view.physicalSize = const Size(800, 1400);
+    testWidgets('AccountScreen navigates to AchievementsScreen via Explore Achievements', (
+      WidgetTester tester,
+    ) async {
+      tester.view.physicalSize = const Size(1280, 900);
       tester.view.devicePixelRatio = 1.0;
-      addTearDown(tester.view.resetPhysicalSize);
+      addTearDown(() {
+        tester.view.resetPhysicalSize();
+        tester.view.resetDevicePixelRatio();
+      });
+
+      final router = GoRouter(
+        initialLocation: AppRouter.accountRoute,
+        routes: [
+          GoRoute(
+            path: AppRouter.accountRoute,
+            builder: (context, state) => const AccountScreen(),
+          ),
+          GoRoute(
+            path: AppRouter.achievementsRoute,
+            builder: (context, state) => const AchievementsScreen(),
+          ),
+        ],
+      );
+      addTearDown(router.dispose);
 
       await tester.pumpWidget(
         MaterialApp.router(
-          theme: AppTheme.lightTheme,
-          routerConfig: AppRouter.router,
+          theme: AppTheme.darkTheme,
+          routerConfig: router,
         ),
       );
-      await tester.pump();
-      await tester.pump(const Duration(seconds: 1));
+      await tester.pumpAndSettle();
 
-      // Navigate to Account tab in bottom nav
-      await tester.tap(find.descendant(
-        of: find.byType(NavigationBar),
-        matching: find.text('Account'),
-      ));
-      await tester.pump();
-      await tester.pump(const Duration(seconds: 1));
+      final exploreBtn = find.text('Explore Achievements');
+      await tester.ensureVisible(exploreBtn);
+      await tester.tap(exploreBtn);
+      await tester.pumpAndSettle();
 
-      // Tap 'Explore Achievements'
-      await tester.tap(find.text('Explore Achievements'));
-      await tester.pump();
-      await tester.pump(const Duration(seconds: 1));
-
-      // Verify AchievementsScreen is displayed
       expect(find.byType(AchievementsScreen), findsOneWidget);
+      expect(find.byKey(const Key('filter_tab_all')), findsOneWidget);
+      expect(tester.takeException(), isNull);
     });
   });
 }

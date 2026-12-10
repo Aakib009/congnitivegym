@@ -116,6 +116,63 @@ class SoundService {
     await _playBytes(bytes);
   }
 
+  /// Plays a pitch-escalating combo chime as consecutive streaks climb.
+  Future<void> playComboHit(int streak) async {
+    await _safeHaptic(
+      streak >= 3 ? HapticFeedback.mediumImpact : HapticFeedback.selectionClick,
+    );
+    if (!isSoundEnabled) return;
+
+    const pentatonic = <double>[523.25, 587.33, 659.25, 783.99, 880.00, 1046.50];
+    final idx = (streak - 1).clamp(0, pentatonic.length - 1);
+    final root = pentatonic[idx];
+    final fifth = root * 1.498;
+    final bytes = _generateSoftWav(
+      frequencies: streak >= 3 ? [root, fifth] : [root],
+      durationMs: streak >= 3 ? 115 : 70,
+      maxVolume: 0.12,
+    );
+    await _playBytes(bytes);
+  }
+
+  /// Plays a crisp muted low thud when an answer or spot attempt misses.
+  Future<void> playErrorBuzz() async {
+    await _safeHaptic(HapticFeedback.lightImpact);
+    if (!isSoundEnabled) return;
+
+    final bytes = _generateSoftWav(
+      frequencies: [210.0, 155.0],
+      durationMs: 110,
+      maxVolume: 0.09,
+    );
+    await _playBytes(bytes);
+  }
+
+  /// Plays a subtle stopwatch tick during final seconds of timed rounds.
+  Future<void> playTimerTickUrgent() async {
+    if (!isSoundEnabled) return;
+
+    final bytes = _generateSoftWav(
+      frequencies: [920.0],
+      durationMs: 24,
+      maxVolume: 0.05,
+    );
+    await _playBytes(bytes);
+  }
+
+  /// Plays a triumphant 4-note chord climb when beating a Personal Best or Blitz record.
+  Future<void> playPersonalBestFanfare() async {
+    await _safeHaptic(HapticFeedback.heavyImpact);
+    if (!isSoundEnabled) return;
+
+    final bytes = _generateSoftWav(
+      frequencies: [587.33, 739.99, 880.00, 1174.66], // D5, F#5, A5, D6
+      durationMs: 360,
+      maxVolume: 0.15,
+    );
+    await _playBytes(bytes);
+  }
+
   /// Plays synthesized WAV bytes using AudioPlayer with safe fallback.
   Future<void> _playBytes(Uint8List bytes) async {
     try {

@@ -103,11 +103,39 @@ class AppDrawer extends StatelessWidget {
                     icon: Icons.forum_outlined,
                     accent: AppColors.puzzleGreen,
                     title: 'Debate arena',
-                    subtitle: 'Critical argument and AI dialogue',
+                    subtitle: 'Critical argument and dialectical sparring',
                     isActive: true,
                     onTap: () {
                       Navigator.of(context).pop();
                       context.push(AppRouter.debateArenaRoute);
+                    },
+                  ),
+                  const SizedBox(height: 4),
+
+                  _buildModuleTile(
+                    context: context,
+                    icon: Icons.timeline_rounded,
+                    accent: AppColors.logicPink,
+                    title: 'Sequence master',
+                    subtitle: 'Procedural & 60s Blitz pattern logic',
+                    isActive: true,
+                    onTap: () {
+                      Navigator.of(context).pop();
+                      context.push(AppRouter.sequenceMasterRoute);
+                    },
+                  ),
+                  const SizedBox(height: 4),
+
+                  _buildModuleTile(
+                    context: context,
+                    icon: Icons.center_focus_strong_outlined,
+                    accent: AppColors.memoryBlue,
+                    title: 'Spot the difference',
+                    subtitle: 'Visual discrimination with precision radar',
+                    isActive: true,
+                    onTap: () {
+                      Navigator.of(context).pop();
+                      context.push(AppRouter.spotTheDifferenceRoute);
                     },
                   ),
 
@@ -127,6 +155,24 @@ class AppDrawer extends StatelessWidget {
                     onTap: () {
                       Navigator.of(context).pop();
                       context.go(AppRouter.homeRoute);
+                    },
+                  ),
+                  _buildNavTile(
+                    context: context,
+                    icon: Icons.sports_esports_outlined,
+                    title: 'Games hub',
+                    onTap: () {
+                      Navigator.of(context).pop();
+                      context.go(AppRouter.gamesRoute);
+                    },
+                  ),
+                  _buildNavTile(
+                    context: context,
+                    icon: Icons.emoji_events_outlined,
+                    title: 'Achievements',
+                    onTap: () {
+                      Navigator.of(context).pop();
+                      context.go(AppRouter.achievementsRoute);
                     },
                   ),
                   _buildNavTile(

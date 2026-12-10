@@ -6,6 +6,7 @@ import 'package:google_fonts/google_fonts.dart';
 import '../routes/app_router.dart';
 import '../services/achievement_service.dart';
 import '../services/auth_service.dart';
+import '../services/personal_best_service.dart';
 import '../services/progress_service.dart';
 import '../services/reward_manager.dart';
 import '../services/sound_service.dart';
@@ -68,9 +69,12 @@ class _AccountScreenState extends State<AccountScreen> {
           listenable: Listenable.merge([
             ProgressService.instance,
             AuthService.instance,
+            PersonalBestService.instance,
           ]),
           builder: (context, _) {
-            final authUser = AuthService.instance.currentUser;
+            final auth = AuthService.instance;
+            final authUser = auth.currentUser;
+            final isGuest = auth.isGuest;
             final profile = ProgressService.instance.userProfile;
 
             // Merge stats from Auth user if available
@@ -91,6 +95,11 @@ class _AccountScreenState extends State<AccountScreen> {
                   _buildProfileHeader(
                     context, theme, colorScheme, isDark, fullName, username, email, avatarId,
                   ),
+
+                  if (isGuest) ...[
+                    const SizedBox(height: 16),
+                    _buildGuestBanner(context, isDark),
+                  ],
 
                   const SizedBox(height: 24),
 
@@ -189,6 +198,64 @@ class _AccountScreenState extends State<AccountScreen> {
                 borderRadius: BorderRadius.circular(8),
               ),
             ),
+          ),
+        ],
+      ),
+    );
+  }
+
+  Widget _buildGuestBanner(BuildContext context, bool isDark) {
+    final lime = isDark ? AppColors.brandLime : AppColors.primaryLimeLight;
+    return GymCard(
+      padding: const EdgeInsets.all(16),
+      borderColor: lime.withAlpha(110),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Row(
+            children: [
+              Icon(Icons.person_pin_outlined, size: 18, color: lime),
+              const SizedBox(width: 8),
+              Expanded(
+                child: Text(
+                  'Guest Quick-Play Session',
+                  style: GoogleFonts.barlowCondensed(
+                    fontSize: 16,
+                    fontWeight: FontWeight.w700,
+                    color: isDark
+                        ? AppColors.textPrimary
+                        : AppColors.textPrimaryLight,
+                  ),
+                ),
+              ),
+            ],
+          ),
+          const SizedBox(height: 4),
+          Text(
+            'Your progress is saved locally in guest storage. Sign in or create a local profile to isolate multi-user stats.',
+            style: GoogleFonts.plusJakartaSans(
+              fontSize: 12,
+              color: isDark
+                  ? AppColors.textSecondary
+                  : AppColors.textSecondaryLight,
+            ),
+          ),
+          const SizedBox(height: 12),
+          Wrap(
+            spacing: 10,
+            runSpacing: 8,
+            children: [
+              FilledButton.icon(
+                onPressed: () => context.push(AppRouter.loginRoute),
+                icon: const Icon(Icons.login_rounded, size: 16),
+                label: const Text('Sign In'),
+              ),
+              OutlinedButton.icon(
+                onPressed: () => context.push(AppRouter.signUpRoute),
+                icon: const Icon(Icons.person_add_outlined, size: 16),
+                label: const Text('Create Account'),
+              ),
+            ],
           ),
         ],
       ),

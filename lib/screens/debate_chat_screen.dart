@@ -8,7 +8,9 @@ import '../services/auth_service.dart';
 import '../services/debate_arena_service.dart';
 import '../services/exercise_scoring_service.dart';
 import '../services/offline_debate_service.dart';
+import '../services/personal_best_service.dart';
 import '../services/progress_service.dart';
+import '../services/sound_service.dart';
 import '../utils/app_colors.dart';
 import '../widgets/debate_reflection_dialog.dart';
 import '../widgets/gym_card.dart';
@@ -236,6 +238,18 @@ class _DebateChatScreenState extends State<DebateChatScreen> {
       durationSeconds: durationSeconds,
       idempotencyKey: idempotencyKey,
     );
+
+    final pbDiff = await PersonalBestService.instance.recordOutcome(
+      exerciseType: 'debate_arena',
+      score: avgOverall.toDouble(),
+      durationSeconds: durationSeconds,
+      clearedSubId: session.topic.id,
+    );
+    if (pbDiff.hasAnyRecord) {
+      SoundService.instance.playPersonalBestFanfare();
+    } else {
+      SoundService.instance.playRewardSuccess();
+    }
 
     session.earnedXp = xpEarned;
     session.logicPointsEarned = ExerciseScoringService.scaledGain(25, avgOverall.toDouble());
@@ -690,11 +704,26 @@ class _DebateChatScreenState extends State<DebateChatScreen> {
     );
   }
 
-  /// Bottom text input bar with send button.
+  static const List<String> _argumentStarters = [
+    'However, evidence indicates that ',
+    'The deeper trade-off is that ',
+    'Even granting that premise, ',
+  ];
+
+  void _insertStarter(String starter) {
+    final current = _textController.text;
+    final updated = current.isEmpty ? starter : '$current $starter';
+    _textController.value = TextEditingValue(
+      text: updated,
+      selection: TextSelection.collapsed(offset: updated.length),
+    );
+  }
+
+  /// Bottom text input bar with quick rhetorical starters and send button.
   Widget _buildInputBar(ThemeData theme, bool isDark) {
     final isDarkMode = isDark;
     return Container(
-      padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 10),
+      padding: const EdgeInsets.fromLTRB(14, 8, 14, 10),
       decoration: BoxDecoration(
         color: isDarkMode ? AppColors.surface : Colors.white,
         border: Border(
@@ -704,32 +733,80 @@ class _DebateChatScreenState extends State<DebateChatScreen> {
           ),
         ),
       ),
-      child: Row(
+      child: Column(
+        mainAxisSize: MainAxisSize.min,
+        crossAxisAlignment: CrossAxisAlignment.start,
         children: [
-          Expanded(
-            child: TextField(
-              controller: _textController,
-              enabled: !_isSubmitting,
-              textCapitalization: TextCapitalization.sentences,
-              decoration: const InputDecoration(
-                hintText: 'Write your argument',
-              ),
-              onSubmitted: (_) => _handleSendMessage(),
+          SingleChildScrollView(
+            scrollDirection: Axis.horizontal,
+            child: Row(
+              children: [
+                for (final starter in _argumentStarters)
+                  Padding(
+                    padding: const EdgeInsets.only(right: 6, bottom: 8),
+                    child: InkWell(
+                      onTap: _isSubmitting ? null : () => _insertStarter(starter),
+                      borderRadius: BorderRadius.circular(6),
+                      child: Container(
+                        padding: const EdgeInsets.symmetric(
+                          horizontal: 8,
+                          vertical: 4,
+                        ),
+                        decoration: BoxDecoration(
+                          color: isDarkMode
+                              ? AppColors.surfaceRaised
+                              : AppColors.cardLight,
+                          borderRadius: BorderRadius.circular(6),
+                          border: Border.all(
+                            color: isDarkMode
+                                ? AppColors.borderSubtle
+                                : AppColors.borderLightClean,
+                          ),
+                        ),
+                        child: Text(
+                          '+ "${starter.trim()}"',
+                          style: theme.textTheme.labelSmall?.copyWith(
+                            color: isDarkMode
+                                ? AppColors.textSecondaryDark
+                                : AppColors.textSecondaryLight,
+                          ),
+                        ),
+                      ),
+                    ),
+                  ),
+              ],
             ),
           ),
-          const SizedBox(width: 8),
-          IconButton.filled(
-            onPressed: _isSubmitting ? null : () => _handleSendMessage(),
-            icon: _isSubmitting
-                ? const SizedBox(
-                    width: 14,
-                    height: 14,
-                    child: CircularProgressIndicator(strokeWidth: 2),
-                  )
-                : const Icon(Icons.send_rounded, size: 18),
-            style: IconButton.styleFrom(
-              shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(8)),
-            ),
+          Row(
+            children: [
+              Expanded(
+                child: TextField(
+                  controller: _textController,
+                  enabled: !_isSubmitting,
+                  textCapitalization: TextCapitalization.sentences,
+                  decoration: const InputDecoration(
+                    hintText: 'Write your argument',
+                  ),
+                  onSubmitted: (_) => _handleSendMessage(),
+                ),
+              ),
+              const SizedBox(width: 8),
+              IconButton.filled(
+                onPressed: _isSubmitting ? null : () => _handleSendMessage(),
+                icon: _isSubmitting
+                    ? const SizedBox(
+                        width: 14,
+                        height: 14,
+                        child: CircularProgressIndicator(strokeWidth: 2),
+                      )
+                    : const Icon(Icons.send_rounded, size: 18),
+                style: IconButton.styleFrom(
+                  shape: RoundedRectangleBorder(
+                    borderRadius: BorderRadius.circular(8),
+                  ),
+                ),
+              ),
+            ],
           ),
         ],
       ),

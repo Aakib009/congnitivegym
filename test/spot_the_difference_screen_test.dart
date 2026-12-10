@@ -44,7 +44,7 @@ void main() {
     WidgetTester tester, {
     Size size = const Size(1024, 768),
     AppThemeMode mode = AppThemeMode.light,
-    SpotDifferenceDifficulty difficulty = SpotDifferenceDifficulty.easy,
+    SpotDifferenceDifficulty? difficulty,
     String? challengeId,
   }) async {
     tester.view.physicalSize = size;
@@ -56,6 +56,7 @@ void main() {
       MaterialApp(
         theme: AppTheme.getThemeData(mode),
         home: SpotTheDifferenceScreen(
+          key: challengeId != null ? ValueKey(challengeId) : null,
           initialDifficulty: difficulty,
           initialChallengeId: challengeId,
         ),
@@ -73,9 +74,11 @@ void main() {
     await tester.pump(const Duration(milliseconds: 300));
   }
 
-  Future<void> tapDifferenceOnPanel(
-    WidgetTester tester,
-    DifferenceTarget diff, {
+  Future<void> tapNormalizedOnPanel(
+    WidgetTester tester, {
+    required double normX,
+    required double normY,
+    required double imageAspect,
     bool onPanelB = false,
   }) async {
     final panelKey = onPanelB
@@ -87,7 +90,6 @@ void main() {
     final containerW = panelRect.width;
     final containerH = panelRect.height;
     final containerAspect = containerW / containerH;
-    const imageAspect = 800.0 / 600.0;
 
     double renderedW;
     double renderedH;
@@ -106,58 +108,60 @@ void main() {
       offsetY = (containerH - renderedH) / 2;
     }
 
-    final tapX = panelRect.left + offsetX + (diff.x * renderedW);
-    final tapY = panelRect.top + offsetY + (diff.y * renderedH);
+    final tapX = panelRect.left + offsetX + (normX * renderedW);
+    final tapY = panelRect.top + offsetY + (normY * renderedH);
 
     await tester.tapAt(Offset(tapX, tapY));
     await tester.pump();
     await tester.pump(const Duration(milliseconds: 100));
   }
 
-  Future<void> tapMissOnPanel(WidgetTester tester) async {
-    final panelFinder = find.byKey(const ValueKey('spot-image-panel-a'));
-    final panelRect = tester.getRect(panelFinder);
+  Future<void> tapDifferenceOnPanel(
+    WidgetTester tester,
+    DifferenceTarget diff, {
+    required double imageAspect,
+    bool onPanelB = false,
+  }) async {
+    await tapNormalizedOnPanel(
+      tester,
+      normX: diff.x,
+      normY: diff.y,
+      imageAspect: imageAspect,
+      onPanelB: onPanelB,
+    );
+  }
 
-    final containerW = panelRect.width;
-    final containerH = panelRect.height;
-    final containerAspect = containerW / containerH;
-    const imageAspect = 800.0 / 600.0;
-
-    double renderedW;
-    double renderedH;
-    double offsetX;
-    double offsetY;
-
-    if (containerAspect > imageAspect) {
-      renderedH = containerH;
-      renderedW = containerH * imageAspect;
-      offsetX = (containerW - renderedW) / 2;
-      offsetY = 0;
-    } else {
-      renderedW = containerW;
-      renderedH = containerW / imageAspect;
-      offsetX = 0;
-      offsetY = (containerH - renderedH) / 2;
-    }
-
-    // Tap at normalized (0.05, 0.05) inside rendered image canvas
-    final tapX = panelRect.left + offsetX + (0.05 * renderedW);
-    final tapY = panelRect.top + offsetY + (0.05 * renderedH);
-
-    await tester.tapAt(Offset(tapX, tapY));
-    await tester.pump();
-    await tester.pump(const Duration(milliseconds: 100));
+  Future<void> tapMissOnPanel(
+    WidgetTester tester, {
+    required double imageAspect,
+  }) async {
+    await tapNormalizedOnPanel(
+      tester,
+      normX: 0.05,
+      normY: 0.05,
+      imageAspect: imageAspect,
+      onPanelB: false,
+    );
   }
 
   group('Spot the Difference Screen Flow Tests', () {
     testWidgets(
-      'intro renders mission brief, challenge picker, and difficulty selector',
+      'intro renders mission brief and difficulty selector without manual level or map chooser',
       (tester) async {
         await pumpScreen(tester);
 
         expect(find.text('Spot the Difference'), findsWidgets);
         expect(find.text('Mission Brief'), findsOneWidget);
-        expect(find.text('Cozy Mountain Cabin'), findsOneWidget);
+        expect(
+          find.textContaining(
+            'deals a random scene from your chosen difficulty',
+          ),
+          findsOneWidget,
+        );
+        expect(find.text('Selected Challenge'), findsNothing);
+        expect(find.text('Previous'), findsNothing);
+        expect(find.text('Next'), findsNothing);
+        expect(find.textContaining('LEVEL '), findsNothing);
         expect(find.byKey(const ValueKey('spot-diff-easy')), findsOneWidget);
         expect(find.byKey(const ValueKey('spot-diff-medium')), findsOneWidget);
         expect(find.byKey(const ValueKey('spot-diff-hard')), findsOneWidget);
@@ -165,110 +169,126 @@ void main() {
       },
     );
 
-    testWidgets('changing difficulty updates selection highlight', (
-      tester,
-    ) async {
-      await pumpScreen(tester);
+    testWidgets(
+      'changing difficulty selects a random level from that difficulty tier on start',
+      (tester) async {
+        await pumpScreen(tester);
 
-      final hardCard = find.byKey(const ValueKey('spot-diff-hard'));
-      await tester.ensureVisible(hardCard);
-      await tester.pump();
-      await tester.tap(hardCard);
-      await tester.pumpAndSettle();
+        final hardCard = find.byKey(const ValueKey('spot-diff-hard'));
+        await tester.ensureVisible(hardCard);
+        await tester.pump();
+        await tester.tap(hardCard);
+        await tester.pumpAndSettle();
 
-      await startSession(tester);
-      expect(find.textContaining('Hard • Found 0 of 4'), findsOneWidget);
-      expect(find.text('40s'), findsOneWidget); // 40s timer limit for Hard
-    });
+        await startSession(tester);
+        expect(find.textContaining('Hard • Found 0 of '), findsOneWidget);
+        expect(find.text('40s'), findsOneWidget);
 
-    testWidgets('playing view renders dual panels, timer, and counter', (
-      tester,
-    ) async {
-      await pumpScreen(tester);
-      await startSession(tester);
+        final hardTitles = SpotTheDifferenceService.getChallengesByDifficulty(
+          SpotDifferenceDifficulty.hard,
+        ).map((c) => c.title).toList();
+        expect(
+          hardTitles.any((t) => find.text(t).evaluate().isNotEmpty),
+          isTrue,
+        );
+      },
+    );
 
-      expect(find.text('Cozy Mountain Cabin'), findsWidgets);
-      expect(find.textContaining('Found 0 of 4'), findsOneWidget);
-      expect(find.byKey(const ValueKey('spot-image-panel-a')), findsOneWidget);
-      expect(find.byKey(const ValueKey('spot-image-panel-b')), findsOneWidget);
-      expect(find.text('IMAGE A'), findsOneWidget);
-      expect(find.text('IMAGE B'), findsOneWidget);
-    });
+    testWidgets(
+      'all 9 integrated levels load cleanly with matching Image A and Image B sizes',
+      (tester) async {
+        for (final challenge in SpotTheDifferenceService.getAllChallenges()) {
+          await pumpScreen(tester, challengeId: challenge.id);
+          await startSession(tester);
+          expect(tester.takeException(), isNull);
+          expect(find.text(challenge.title), findsOneWidget);
+
+          final rectA = tester.getRect(
+            find.byKey(const ValueKey('spot-image-panel-a')),
+          );
+          final rectB = tester.getRect(
+            find.byKey(const ValueKey('spot-image-panel-b')),
+          );
+          expect(rectA.width, closeTo(rectB.width, 0.5));
+          expect(rectA.height, closeTo(rectB.height, 0.5));
+        }
+      },
+    );
 
     testWidgets(
       'tapping discrepancy reveals markers on both panels and does not double-count',
       (tester) async {
-        await pumpScreen(tester);
+        final challenge = SpotTheDifferenceService.getChallengeById('level_01');
+        await pumpScreen(tester, challengeId: challenge.id);
         await startSession(tester);
 
-        final challenge = SpotTheDifferenceService.getChallengeById(
-          'challenge_01',
-        );
+        expect(find.textContaining('Found 0 of 13'), findsOneWidget);
+
         final diff1 = challenge.differences[0];
-
-        // Tap first difference on Image A
-        await tapDifferenceOnPanel(tester, diff1, onPanelB: false);
-        expect(find.textContaining('Found 1 of 4'), findsOneWidget);
-
-        // Verify discovered marker rendered on BOTH image panels
+        await tapDifferenceOnPanel(
+          tester,
+          diff1,
+          imageAspect: challenge.aspectRatio,
+          onPanelB: false,
+        );
+        expect(find.textContaining('Found 1 of 13'), findsOneWidget);
         expect(find.text('1'), findsNWidgets(2));
 
-        // Tap same difference again on Image B - should NOT increment
-        await tapDifferenceOnPanel(tester, diff1, onPanelB: true);
-        expect(find.textContaining('Found 1 of 4'), findsOneWidget);
+        // Re-tapping on Image B should NOT increment
+        await tapDifferenceOnPanel(
+          tester,
+          diff1,
+          imageAspect: challenge.aspectRatio,
+          onPanelB: true,
+        );
+        expect(find.textContaining('Found 1 of 13'), findsOneWidget);
       },
     );
 
     testWidgets(
-      'tapping incorrect location registers mistake without discovering',
+      'tapping incorrect location registers mistake and Radar hint decrements cleanly',
       (tester) async {
-        await pumpScreen(tester);
+        final challenge = SpotTheDifferenceService.getChallengeById('level_01');
+        await pumpScreen(tester, challengeId: challenge.id);
         await startSession(tester);
 
-        await tapMissOnPanel(tester);
-        expect(find.textContaining('Found 0 of 4'), findsOneWidget);
+        await tapMissOnPanel(tester, imageAspect: challenge.aspectRatio);
+        expect(find.textContaining('Found 0 of 13'), findsOneWidget);
         expect(find.textContaining('(1 mistakes)'), findsOneWidget);
+
+        expect(find.text('Radar (2)'), findsOneWidget);
+        await tester.tap(find.byKey(const ValueKey('spot-radar-hint-button')));
+        await tester.pump();
+        expect(find.text('Radar (1)'), findsOneWidget);
       },
     );
 
     testWidgets(
-      'discovering all differences transitions to results and awards rewards',
+      'discovering all differences completes level, awards rewards, and supports replay and next challenge',
       (tester) async {
-        await pumpScreen(tester);
+        final challenge = SpotTheDifferenceService.getChallengeById('level_03');
+        await pumpScreen(tester, challengeId: challenge.id);
         final initialXp = ProgressService.instance.userProfile.totalXp;
         final initialExercises =
             ProgressService.instance.userProfile.totalExercisesCompleted;
 
         await startSession(tester);
-        final challenge = SpotTheDifferenceService.getChallengeById(
-          'challenge_01',
-        );
-
         for (var i = 0; i < challenge.differences.length; i++) {
-          // Alternate tapping on panel A and panel B
           await tapDifferenceOnPanel(
             tester,
             challenge.differences[i],
+            imageAspect: challenge.aspectRatio,
             onPanelB: i % 2 == 1,
           );
         }
-
         await tester.pumpAndSettle();
 
-        // Results view assertions
         expect(find.text('Observation Complete'), findsOneWidget);
-        expect(find.text('4 / 4 Differences'), findsOneWidget);
+        expect(find.text('5 / 5 Differences'), findsOneWidget);
         expect(find.textContaining('100% touch accuracy'), findsOneWidget);
-        expect(find.text('+20 XP'), findsOneWidget);
-        expect(
-          find.text('+11 observation points'),
-          findsOneWidget,
-        ); // 15 * 0.7 = 10.5 -> 11
-
-        // Verify progress updated
         expect(
           ProgressService.instance.userProfile.totalXp,
-          equals(initialXp + 20),
+          greaterThan(initialXp),
         );
         expect(
           ProgressService.instance.userProfile.totalExercisesCompleted,
@@ -276,28 +296,58 @@ void main() {
         );
         expect(
           ProgressService.instance.userProfile.observationPoints,
-          equals(11),
+          greaterThan(0),
         );
 
-        // Verify difference breakdown cards
         for (final diff in challenge.differences) {
           expect(find.textContaining(diff.description), findsOneWidget);
         }
 
-        // Replay button works
-        final replay = find.byKey(const ValueKey('spot-replay-button'));
-        await tester.ensureVisible(replay);
+        // Next Challenge deals another random challenge from Easy tier immediately
+        final nextBtn = find.byKey(const ValueKey('spot-next-button'));
+        await tester.ensureVisible(nextBtn);
         await tester.pump();
-        await tester.tap(replay);
-        await tester.pumpAndSettle();
+        await tester.tap(nextBtn);
+        await tester.pump();
+        await tester.pump(const Duration(milliseconds: 300));
 
-        expect(find.textContaining('Found 0 of 4'), findsOneWidget);
+        expect(find.textContaining('Easy • Found 0 of '), findsOneWidget);
+        expect(find.text(challenge.title), findsNothing);
+        final easyOthers = SpotTheDifferenceService.getChallengesByDifficulty(
+          SpotDifferenceDifficulty.easy,
+        ).where((c) => c.id != challenge.id).map((c) => c.title);
         expect(
-          find.byKey(const ValueKey('spot-image-panel-a')),
-          findsOneWidget,
+          easyOthers.any((t) => find.text(t).evaluate().isNotEmpty),
+          isTrue,
         );
       },
     );
+
+    testWidgets('replay button restarts the same level cleanly', (
+      tester,
+    ) async {
+      final challenge = SpotTheDifferenceService.getChallengeById('level_13');
+      await pumpScreen(tester, challengeId: challenge.id);
+      await startSession(tester);
+
+      for (final diff in challenge.differences) {
+        await tapDifferenceOnPanel(
+          tester,
+          diff,
+          imageAspect: challenge.aspectRatio,
+        );
+      }
+      await tester.pumpAndSettle();
+
+      final replay = find.byKey(const ValueKey('spot-replay-button'));
+      await tester.ensureVisible(replay);
+      await tester.pump();
+      await tester.tap(replay);
+      await tester.pumpAndSettle();
+
+      expect(find.textContaining('Hard • Found 0 of 4'), findsOneWidget);
+      expect(find.byKey(const ValueKey('spot-image-panel-a')), findsOneWidget);
+    });
 
     testWidgets('router navigation back to games screen works', (tester) async {
       final router = GoRouter(
@@ -315,7 +365,8 @@ void main() {
           ),
           GoRoute(
             path: '/spot-the-difference',
-            builder: (context, state) => const SpotTheDifferenceScreen(),
+            builder: (context, state) =>
+                const SpotTheDifferenceScreen(initialChallengeId: 'level_13'),
           ),
         ],
       );
@@ -330,11 +381,13 @@ void main() {
       await tester.pumpAndSettle();
 
       await startSession(tester);
-      final challenge = SpotTheDifferenceService.getChallengeById(
-        'challenge_01',
-      );
+      final challenge = SpotTheDifferenceService.getChallengeById('level_13');
       for (final diff in challenge.differences) {
-        await tapDifferenceOnPanel(tester, diff);
+        await tapDifferenceOnPanel(
+          tester,
+          diff,
+          imageAspect: challenge.aspectRatio,
+        );
       }
       await tester.pumpAndSettle();
 

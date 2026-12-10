@@ -103,6 +103,21 @@ class AppTheme {
       colorScheme: colorScheme,
       scaffoldBackgroundColor: scaffoldBackgroundColor,
       textTheme: textTheme,
+      textSelectionTheme: TextSelectionThemeData(
+        cursorColor: colorScheme.primary,
+        selectionColor: colorScheme.primary.withAlpha(70),
+        selectionHandleColor: colorScheme.primary,
+      ),
+      scrollbarTheme: ScrollbarThemeData(
+        radius: const Radius.circular(6),
+        thickness: const WidgetStatePropertyAll(6),
+        thumbColor: WidgetStateProperty.resolveWith((states) {
+          if (states.contains(WidgetState.hovered)) {
+            return colorScheme.primary.withAlpha(140);
+          }
+          return colorScheme.outline.withAlpha(160);
+        }),
+      ),
       outlinedButtonTheme: OutlinedButtonThemeData(
         style: OutlinedButton.styleFrom(
           foregroundColor: colorScheme.onSurface,

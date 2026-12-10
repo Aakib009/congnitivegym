@@ -11,11 +11,11 @@ class ThemeService extends ChangeNotifier {
   static final ThemeService instance = ThemeService._();
   static const String _themeKey = 'selected_app_theme';
 
-  AppThemeMode _currentTheme = AppThemeMode.light;
+  AppThemeMode _currentTheme = AppThemeMode.dark;
 
   AppThemeMode get currentTheme => _currentTheme;
 
-  /// Initializes the theme from local storage with legacy migration.
+  /// Initializes the theme from local storage with Obsidian dark launch default.
   Future<void> init() async {
     try {
       final prefs = await SharedPreferences.getInstance();
@@ -29,11 +29,11 @@ class ThemeService extends ChangeNotifier {
         _currentTheme = AppThemeMode.dark;
         await prefs.setString(_themeKey, 'dark');
       } else {
-        // Default to light mode
-        _currentTheme = AppThemeMode.light;
+        // Default to flagship Obsidian dark tactical mode
+        _currentTheme = AppThemeMode.dark;
       }
     } catch (_) {
-      _currentTheme = AppThemeMode.light;
+      _currentTheme = AppThemeMode.dark;
     }
     notifyListeners();
   }

@@ -1,9 +1,12 @@
 import 'package:flutter/material.dart';
 import 'package:go_router/go_router.dart';
 
+import '../constants/game_catalog.dart';
 import '../models/cognitive_analytics_model.dart';
 import '../routes/app_router.dart';
 import '../services/analytics_service.dart';
+import '../services/daily_workout_service.dart';
+import '../services/progress_service.dart';
 import '../utils/app_colors.dart';
 import '../widgets/analytics/exercise_breakdown_bar_chart.dart';
 import '../widgets/analytics/skill_radar_chart.dart';
@@ -168,7 +171,7 @@ class _AnalyticsScreenState extends State<AnalyticsScreen> {
                                   child: _buildChartCard(
                                     context: context,
                                     title: 'Exercise distribution',
-                                    subtitle: 'Completions by module',
+                                    subtitle: 'Completions across all 6 modules',
                                     icon: Icons.bar_chart_rounded,
                                     child: ExerciseBreakdownBarChart(
                                       breakdown: data.exerciseBreakdown,
@@ -203,7 +206,7 @@ class _AnalyticsScreenState extends State<AnalyticsScreen> {
                             _buildChartCard(
                               context: context,
                               title: 'Exercise distribution',
-                              subtitle: 'Completions by module',
+                              subtitle: 'Completions across all 6 modules',
                               icon: Icons.bar_chart_rounded,
                               child: ExerciseBreakdownBarChart(
                                 breakdown: data.exerciseBreakdown,
@@ -212,6 +215,8 @@ class _AnalyticsScreenState extends State<AnalyticsScreen> {
                             const SizedBox(height: 16),
                             _buildInsightsCard(context, data),
                           ],
+                          const SizedBox(height: 16),
+                          _buildSessionHistoryCard(context, data),
                         ],
                       ],
                     ),
@@ -343,7 +348,7 @@ class _AnalyticsScreenState extends State<AnalyticsScreen> {
           Text('No analytics yet', style: theme.textTheme.titleMedium),
           const SizedBox(height: 6),
           Text(
-            'Complete a few exercises in Story Builder, Observation Challenge, Sequence Master, Scenario Lab, or Debate Arena to build your profile.',
+            'Complete a few exercises in Story Builder, Observation Challenge, Sequence Master, Spot the Difference, Scenario Lab, or Debate Arena to build your profile.',
             textAlign: TextAlign.center,
             style: theme.textTheme.bodyMedium?.copyWith(
               color: isDark
@@ -414,6 +419,10 @@ class _AnalyticsScreenState extends State<AnalyticsScreen> {
     final mutedColor = isDark
         ? AppColors.textMutedDark
         : AppColors.textMutedLight;
+    final rating = DailyWorkoutService.computeCognitiveRating(
+      user: ProgressService.instance.userProfile,
+      analytics: data,
+    );
 
     return GymCard(
       padding: const EdgeInsets.all(16.0),
@@ -421,7 +430,25 @@ class _AnalyticsScreenState extends State<AnalyticsScreen> {
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
-          Text('Insights', style: theme.textTheme.titleSmall),
+          SizedBox(
+            width: double.infinity,
+            child: Wrap(
+              spacing: 8,
+              runSpacing: 4,
+              alignment: WrapAlignment.spaceBetween,
+              crossAxisAlignment: WrapCrossAlignment.center,
+              children: [
+                Text('Insights', style: theme.textTheme.titleSmall),
+                Text(
+                  'Index: ${rating.rating}/1000 (${rating.tierLabel})',
+                  style: theme.textTheme.labelMedium?.copyWith(
+                    color: theme.colorScheme.primary,
+                    fontWeight: FontWeight.w700,
+                  ),
+                ),
+              ],
+            ),
+          ),
           const SizedBox(height: 16),
           _buildInsightItem(context, 'Strongest skill', data.strongestSkill),
           const SizedBox(height: 12),
@@ -458,6 +485,129 @@ class _AnalyticsScreenState extends State<AnalyticsScreen> {
               ],
             ),
           ),
+          const SizedBox(height: 12),
+          FilledButton.icon(
+            onPressed: () => context.push(rating.recommendedRoute),
+            icon: const Icon(Icons.bolt_rounded, size: 16),
+            label: Text(
+              'Train ${rating.recommendedGameTitle} →',
+              maxLines: 1,
+              overflow: TextOverflow.ellipsis,
+            ),
+            style: FilledButton.styleFrom(
+              minimumSize: const Size(double.infinity, 38),
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+
+  Widget _buildSessionHistoryCard(
+    BuildContext context,
+    CognitiveAnalyticsData data,
+  ) {
+    final theme = Theme.of(context);
+    final isDark = theme.brightness == Brightness.dark;
+    final muted = isDark ? AppColors.textMutedDark : AppColors.textMutedLight;
+    final recent = data.rawEvents.toList()
+      ..sort((a, b) => b.timestamp.compareTo(a.timestamp));
+    final visible = recent.take(10).toList();
+
+    return GymCard(
+      padding: const EdgeInsets.all(16.0),
+      borderRadius: 12,
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Row(
+            children: [
+              Icon(Icons.history_rounded, size: 18, color: muted),
+              const SizedBox(width: 8),
+              Expanded(
+                child: Text(
+                  'Recent session history',
+                  style: theme.textTheme.titleSmall,
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                ),
+              ),
+              const SizedBox(width: 8),
+              Text(
+                '${visible.length} of ${recent.length}',
+                style: theme.textTheme.labelSmall?.copyWith(color: muted),
+              ),
+            ],
+          ),
+          const SizedBox(height: 12),
+          for (var i = 0; i < visible.length; i++) ...[
+            Builder(
+              builder: (context) {
+                final ev = visible[i];
+                final meta = GameCatalog.byExerciseType[ev.exerciseType];
+                final title = meta?.title ?? ev.exerciseType;
+                final color = meta?.accentColor ?? theme.colorScheme.primary;
+                final scorePct = ev.performanceScorePercent.round();
+                return Container(
+                  padding: const EdgeInsets.symmetric(
+                    horizontal: 12,
+                    vertical: 10,
+                  ),
+                  decoration: BoxDecoration(
+                    color: isDark
+                        ? AppColors.surfaceContainerLowest
+                        : AppColors.groundLight,
+                    borderRadius: BorderRadius.circular(8),
+                    border: Border.all(
+                      color: isDark
+                          ? AppColors.borderDark
+                          : AppColors.borderLightClean,
+                    ),
+                  ),
+                  child: Row(
+                    children: [
+                      Icon(
+                        meta?.icon ?? Icons.sports_esports_rounded,
+                        size: 18,
+                        color: color,
+                      ),
+                      const SizedBox(width: 10),
+                      Expanded(
+                        child: Column(
+                          crossAxisAlignment: CrossAxisAlignment.start,
+                          children: [
+                            Text(
+                              title,
+                              maxLines: 1,
+                              overflow: TextOverflow.ellipsis,
+                              style: theme.textTheme.bodyMedium?.copyWith(
+                                fontWeight: FontWeight.w600,
+                              ),
+                            ),
+                            Text(
+                              'Score $scorePct%${ev.accuracy != null ? ' • Acc ${(ev.accuracyPercent ?? 0).round()}%' : ''} • ${ev.durationSeconds}s',
+                              style: theme.textTheme.bodySmall?.copyWith(
+                                color: muted,
+                              ),
+                            ),
+                          ],
+                        ),
+                      ),
+                      const SizedBox(width: 8),
+                      Text(
+                        '+${ev.xpEarned} XP',
+                        style: theme.textTheme.labelMedium?.copyWith(
+                          color: color,
+                          fontWeight: FontWeight.w700,
+                        ),
+                      ),
+                    ],
+                  ),
+                );
+              },
+            ),
+            if (i != visible.length - 1) const SizedBox(height: 8),
+          ],
         ],
       ),
     );

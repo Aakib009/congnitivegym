@@ -386,6 +386,18 @@ class _LoginScreenState extends State<LoginScreen> {
                         ),
                       ],
                     ),
+                    const SizedBox(height: 12),
+                    TextButton.icon(
+                      key: const Key('login_guest_continue_button'),
+                      onPressed: _isLoading
+                          ? null
+                          : () {
+                              AppRouter.bypassAuthForTesting = true;
+                              context.go(AppRouter.homeRoute);
+                            },
+                      icon: const Icon(Icons.bolt_rounded, size: 16),
+                      label: const Text('Continue as Guest'),
+                    ),
                   ],
                 ),
               ),

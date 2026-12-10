@@ -206,8 +206,8 @@ class AchievementService extends ChangeNotifier {
       pointsReward: 100,
       targetProgress: 50,
       category: 'Creativity',
-      unlockCondition: 'Complete 50 Debate Arena games.',
-      targetDescription: '50 completed Story builder games.',
+      unlockCondition: 'Complete 50 Story Builder games.',
+      targetDescription: '50 completed Story Builder games.',
     ),
     const AchievementItem(
       id: 'tall_tales_2',
@@ -218,8 +218,8 @@ class AchievementService extends ChangeNotifier {
       pointsReward: 150,
       targetProgress: 100,
       category: 'Creativity',
-      unlockCondition: 'Complete 100 story builder games.',
-      targetDescription: '100 completed Debate Arena games.',
+      unlockCondition: 'Complete 100 Story Builder games.',
+      targetDescription: '100 completed Story Builder games.',
     ),
 
     // 5. Logic and Critical Thinking (Progressive Series)

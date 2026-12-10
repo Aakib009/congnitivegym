@@ -394,19 +394,21 @@ void main() {
       expect(navBarFinder, findsOneWidget);
       final navBar = tester.widget<NavigationBar>(navBarFinder);
 
-      expect(navBar.destinations.length, 4);
+      expect(navBar.destinations.length, 5);
 
       final dest0 = navBar.destinations[0] as NavigationDestination;
       final dest1 = navBar.destinations[1] as NavigationDestination;
       final dest2 = navBar.destinations[2] as NavigationDestination;
       final dest3 = navBar.destinations[3] as NavigationDestination;
+      final dest4 = navBar.destinations[4] as NavigationDestination;
 
       expect(dest0.label, equals('Dashboard'));
-      expect(dest1.label, equals('Achievements'));
-      expect(dest2.label, equals('Journal'));
-      expect(dest3.label, equals('Account'));
+      expect(dest1.label, equals('Games'));
+      expect(dest2.label, equals('Achievements'));
+      expect(dest3.label, equals('Journal'));
+      expect(dest4.label, equals('Account'));
 
-      // Tap on Achievements tab (index 1)
+      // Tap on Achievements tab (index 2)
       await tester.tap(find.descendant(of: navBarFinder, matching: find.text('Achievements')));
       await tester.pump();
       await tester.pump(const Duration(milliseconds: 500));

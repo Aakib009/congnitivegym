@@ -50,12 +50,13 @@ void main() {
 
       // Verify header and title
       expect(find.text('Cognitive Gym'), findsOneWidget);
-      expect(find.text('DAILY CHALLENGES'), findsOneWidget);
-      expect(find.text('ALL'), findsOneWidget);
-      expect(find.text('CREATIVITY'), findsWidgets);
-      expect(find.text('OBSERVATION'), findsWidgets);
-      expect(find.text('LOGIC'), findsWidgets);
-      expect(find.text('DECISION'), findsWidgets);
+      expect(find.text('Daily challenges'), findsOneWidget);
+      expect(find.text('Daily brain circuit'), findsOneWidget);
+      expect(find.text('All'), findsOneWidget);
+      expect(find.text('Creativity'), findsWidgets);
+      expect(find.text('Observation'), findsWidgets);
+      expect(find.text('Logic'), findsWidgets);
+      expect(find.text('Decision'), findsWidgets);
 
       // Verify no Flutter render overflow exception occurred
       expect(tester.takeException(), isNull);
@@ -102,7 +103,7 @@ void main() {
     });
 
     // 3. Module Selection Verification
-    testWidgets('3. Module selection renders all 4 cognitive modules with designated color accents',
+    testWidgets('3. Module selection renders all 6 cognitive modules with designated color accents',
         (WidgetTester tester) async {
       tester.view.physicalSize = const Size(800 * 2, 1600 * 2);
       tester.view.devicePixelRatio = 2.0;
@@ -119,11 +120,13 @@ void main() {
       );
       await tester.pumpAndSettle();
 
-      // All 4 modules must be present
-      expect(find.text('STORY BUILDER'), findsOneWidget);
-      expect(find.text('OBSERVATION CHALLENGE'), findsOneWidget);
-      expect(find.text('SCENARIO LAB'), findsOneWidget);
-      expect(find.text('DEBATE ARENA'), findsOneWidget);
+      // All 6 modules must be present
+      expect(find.text('Story Builder'), findsWidgets);
+      expect(find.text('Observation Challenge'), findsWidgets);
+      expect(find.text('Scenario Lab'), findsWidgets);
+      expect(find.text('Debate Arena'), findsWidgets);
+      expect(find.text('Sequence Master'), findsWidgets);
+      expect(find.text('Spot the Difference'), findsWidgets);
 
       // Mind Tree must NOT exist anywhere in the UI
       expect(find.text('Mind Tree'), findsNothing);
@@ -183,7 +186,7 @@ void main() {
       expect(find.text('Decision selected'), findsOneWidget);
       expect(find.text('Outcome'), findsOneWidget);
       expect(find.textContaining('Deliberation score:'), findsOneWidget);
-      expect(find.text('Next Scenario'), findsOneWidget);
+      expect(find.text('Next scenario'), findsOneWidget);
 
       expect(tester.takeException(), isNull);
     });
@@ -222,7 +225,7 @@ void main() {
       expect(Theme.of(tester.element(find.byType(Scaffold))).brightness, Brightness.light);
 
       expect(find.text('Cognitive Gym'), findsOneWidget);
-      expect(find.text('DAILY CHALLENGES'), findsOneWidget);
+      expect(find.text('Daily challenges'), findsOneWidget);
 
       expect(tester.takeException(), isNull);
     });
@@ -251,7 +254,7 @@ void main() {
 
       // Verify key items visible
       expect(find.text('Cognitive Gym'), findsOneWidget);
-      expect(find.text('DAILY CHALLENGES'), findsOneWidget);
+      expect(find.text('Daily challenges'), findsOneWidget);
     });
 
     // Responsive Desktop Sidebar Verification
@@ -286,12 +289,13 @@ void main() {
       await tester.pump();
       await tester.pump(const Duration(seconds: 1));
 
-      // On wide desktop (width >= 900), should render Desktop Sidebar with COGNITIVE GYM header
-      expect(find.text('COGNITIVE GYM'), findsOneWidget);
+      // On wide desktop (width >= 900), should render Desktop Sidebar with Cognitive Gym header
+      expect(find.text('Cognitive Gym'), findsWidgets);
       expect(find.text('Dashboard'), findsWidgets);
-      expect(find.text('Account'), findsOneWidget);
+      expect(find.text('Games'), findsOneWidget);
+      expect(find.text('Achievements'), findsOneWidget);
       expect(find.text('Journal'), findsOneWidget);
-      expect(find.text('About'), findsOneWidget);
+      expect(find.text('Account'), findsOneWidget);
 
       // Bottom NavigationBar must NOT be present on wide desktop
       expect(find.byType(NavigationBar), findsNothing);

@@ -6,9 +6,12 @@ import 'routes/app_router.dart';
 import 'screens/startup_error_screen.dart';
 import 'services/achievement_service.dart';
 import 'services/auth_service.dart';
+import 'services/daily_workout_service.dart';
 import 'services/database_service.dart';
+import 'services/personal_best_service.dart';
 import 'services/progress_service.dart';
 import 'services/reward_manager.dart';
+import 'services/sequence_stats_service.dart';
 import 'services/theme_service.dart';
 import 'utils/app_constants.dart';
 import 'utils/app_theme.dart';
@@ -25,6 +28,9 @@ void main() async {
     await AuthService.instance.initialize();
     await ThemeService.instance.init();
     await ProgressService.instance.init();
+    await PersonalBestService.instance.init();
+    await SequenceStatsService.instance.init();
+    await DailyWorkoutService.instance.init();
     await RewardManager.instance.init();
     await AchievementService.instance.init();
   } catch (e, stack) {

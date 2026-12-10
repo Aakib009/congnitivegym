@@ -1,10 +1,10 @@
-import 'dart:math';
-
-import 'package:cognitive_gym/models/sequence_master.dart';
+import 'package:cognitive_gym/models/sequence_engine_models.dart';
 import 'package:cognitive_gym/screens/sequence_master_screen.dart';
+import 'package:cognitive_gym/services/achievement_service.dart';
 import 'package:cognitive_gym/services/database_service.dart';
 import 'package:cognitive_gym/services/progress_service.dart';
-import 'package:cognitive_gym/services/sequence_master_service.dart';
+import 'package:cognitive_gym/services/sequence_game_engine.dart';
+import 'package:cognitive_gym/services/sequence_stats_service.dart';
 import 'package:cognitive_gym/services/theme_service.dart';
 import 'package:cognitive_gym/utils/app_theme.dart';
 import 'package:flutter/material.dart';
@@ -32,6 +32,9 @@ void main() {
     await DatabaseService.instance.clearAllAnalyticsEvents();
     await ProgressService.instance.init();
     await ProgressService.instance.resetProgress();
+    await AchievementService.instance.init();
+    await SequenceStatsService.instance.init();
+    await SequenceStatsService.instance.clearStats();
   });
 
   const viewports = <Size>[
@@ -44,9 +47,11 @@ void main() {
 
   Future<void> pumpScreen(
     WidgetTester tester, {
-    Size size = const Size(800, 1200),
+    Size size = const Size(1024, 768),
     AppThemeMode mode = AppThemeMode.light,
-    SequenceMasterDifficulty difficulty = SequenceMasterDifficulty.easy,
+    SequenceGameMode initialMode = SequenceGameMode.colorSequence,
+    SequenceGameDifficulty initialDifficulty = SequenceGameDifficulty.easy,
+    int seed = 42,
   }) async {
     tester.view.physicalSize = size;
     tester.view.devicePixelRatio = 1.0;
@@ -57,333 +62,382 @@ void main() {
       MaterialApp(
         theme: AppTheme.getThemeData(mode),
         home: SequenceMasterScreen(
-          initialDifficulty: difficulty,
-          randomSeed: 42,
+          key: ValueKey('${initialMode.id}_${initialDifficulty.id}_$seed'),
+          initialMode: initialMode,
+          initialGameDifficulty: initialDifficulty,
+          randomSeed: seed,
+          prepareDurationOverride: const Duration(milliseconds: 50),
+          feedbackDurationOverride: const Duration(milliseconds: 50),
         ),
       ),
     );
     await tester.pumpAndSettle();
   }
 
-  Future<void> startSession(WidgetTester tester) async {
-    final start = find.byKey(const ValueKey('sequence-start-button'));
-    await tester.ensureVisible(start);
-    await tester.pump();
-    await tester.tap(start);
-    await tester.pump();
-    await tester.pump(const Duration(milliseconds: 300));
-  }
-
-  Future<void> chooseOption(WidgetTester tester, int index) async {
-    final option = find.byKey(ValueKey('sequence-option-$index'));
-    await tester.ensureVisible(option);
-    await tester.pump();
-    await tester.tap(option);
-    await tester.pump();
-    await tester.pump(const Duration(milliseconds: 100));
-  }
-
-  Future<void> tapNext(WidgetTester tester) async {
-    final next = find.byKey(const ValueKey('sequence-next-button'));
-    await tester.ensureVisible(next);
-    await tester.pump();
-    await tester.tap(next);
-    await tester.pump();
-    await tester.pump(const Duration(milliseconds: 300));
-  }
-
-  Future<void> waitFor(WidgetTester tester, Finder finder) async {
-    for (var attempt = 0; attempt < 200; attempt++) {
-      if (finder.evaluate().isNotEmpty) return;
-      await tester.pump(const Duration(milliseconds: 25));
-    }
-    fail('Timed out waiting for $finder');
-  }
-
-  Future<void> completeRun(
+  /// Watches playback highlights from widget tree during [showing] phase and
+  /// returns the exact sequence of flashed tile IDs in presentation order!
+  Future<List<int>> observeFlashedSequenceAndWaitForInput(
     WidgetTester tester,
-    List<SequenceMasterQuestion> questions,
   ) async {
-    for (var index = 0; index < questions.length; index++) {
-      expect(
-        find.text('Sequence ${index + 1} of ${questions.length}'),
-        findsOneWidget,
+    final observed = <int>[];
+    var guard = 0;
+
+    // Poll widget tree cleanly at fine 40ms steps without knowing internals!
+    bool awaitingInput() =>
+        find.textContaining('Tap BACKWARDS').evaluate().isNotEmpty ||
+        find.textContaining('Repeat exact sequence').evaluate().isNotEmpty;
+
+    while (!awaitingInput() && guard < 250) {
+      await tester.pump(const Duration(milliseconds: 40));
+      guard++;
+
+      // Check headline "Watch the sequence (step / len)"
+      final headlineFinder = find.byKey(
+        const ValueKey('sequence-phase-headline'),
       );
-      await chooseOption(tester, questions[index].correctOptionIndex);
-      expect(find.byKey(const ValueKey('sequence-feedback')), findsOneWidget);
-      expect(find.text('Correct'), findsOneWidget);
-      await tapNext(tester);
+      if (headlineFinder.evaluate().isNotEmpty) {
+        final text = tester.widget<Text>(headlineFinder).data ?? '';
+        final match = RegExp(
+          r'Watch the sequence \((\d+) / (\d+)\)',
+        ).firstMatch(text);
+        if (match != null) {
+          final step = int.parse(match.group(1)!);
+          if (observed.length < step) {
+            // Identify which tile is currently highlighted at 1.04 scale!
+            for (var tileId = 0; tileId < 9; tileId++) {
+              final tileFinder = find.byKey(ValueKey('seq-tile-$tileId'));
+              if (tileFinder.evaluate().isEmpty) continue;
+              final scaleFinder = find.descendant(
+                of: tileFinder,
+                matching: find.byType(AnimatedScale),
+              );
+              if (scaleFinder.evaluate().isNotEmpty) {
+                final scale = tester.widget<AnimatedScale>(scaleFinder.first);
+                if (scale.scale > 1.01) {
+                  observed.add(tileId);
+                  break;
+                }
+              }
+            }
+          }
+        }
+      }
     }
-    await waitFor(tester, find.text('Sequence complete'));
+    expect(awaitingInput(), isTrue);
+    return observed;
   }
 
-  Future<void> disposeScreen(WidgetTester tester) async {
-    await tester.pumpWidget(const SizedBox.shrink());
+  Future<void> tapTile(WidgetTester tester, int tileId) async {
+    final finder = find.byKey(ValueKey('seq-tile-$tileId'));
+    await tester.ensureVisible(finder);
     await tester.pump();
+    await tester.tap(finder);
+    await tester.pump(const Duration(milliseconds: 20));
   }
 
-  Future<void> drainBackgroundWork(WidgetTester tester) async {
-    for (var cycle = 0; cycle < 5; cycle++) {
-      await tester.runAsync(
-        () => Future<void>.delayed(const Duration(milliseconds: 20)),
-      );
-      await tester.pumpAndSettle();
-    }
-  }
-
-  List<String> visibleSequence(WidgetTester tester) {
-    final tokens = <String>[];
-    for (var index = 0; ; index++) {
-      final token = find.byKey(ValueKey('sequence-token-$index'));
-      if (token.evaluate().isEmpty) break;
-      final text = find.descendant(of: token, matching: find.byType(Text));
-      tokens.add(tester.widget<Text>(text.first).data!);
-    }
-    return tokens;
-  }
-
-  group('Sequence Master screen', () {
-    testWidgets('intro selects a difficulty and starts a four-option run', (
-      tester,
-    ) async {
-      await pumpScreen(tester);
-
-      expect(find.text('How it works'), findsOneWidget);
-      expect(
-        find.byKey(const ValueKey('sequence-difficulty-easy')),
-        findsOneWidget,
-      );
-      expect(
-        find.byKey(const ValueKey('sequence-difficulty-medium')),
-        findsOneWidget,
-      );
-      expect(
-        find.byKey(const ValueKey('sequence-difficulty-hard')),
-        findsOneWidget,
-      );
-
-      final hard = find.byKey(const ValueKey('sequence-difficulty-hard'));
-      await tester.ensureVisible(hard);
-      await tester.pump();
-      await tester.tap(hard);
-      await tester.pumpAndSettle();
-      await startSession(tester);
-
-      expect(find.text('Sequence 1 of 12'), findsOneWidget);
-      for (var index = 0; index < 4; index++) {
-        expect(find.byKey(ValueKey('sequence-option-$index')), findsOneWidget);
-      }
-      expect(find.byKey(const ValueKey('sequence-timer')), findsOneWidget);
-      expect(
-        find.text(
-          'Two values are hidden. Choose the pair that completes the pattern.',
-        ),
-        findsOneWidget,
-      );
-
-      await disposeScreen(tester);
-    });
-
-    testWidgets('wrong and correct answers show immediate feedback', (
-      tester,
-    ) async {
-      await pumpScreen(tester);
-      await startSession(tester);
-
-      final questions = SequenceMasterService.generateQuestions(
-        difficulty: SequenceMasterDifficulty.easy,
-        random: Random(42),
-      );
-      final first = questions.first;
-      final wrongIndex = (first.correctOptionIndex + 1) % 4;
-
-      await chooseOption(tester, wrongIndex);
-      expect(find.text('Not quite'), findsOneWidget);
-      expect(
-        find.text('You chose ${first.options[wrongIndex]}.'),
-        findsOneWidget,
-      );
-      expect(
-        find.text('Correct answer: ${first.correctAnswer}'),
-        findsOneWidget,
-      );
-
-      await tapNext(tester);
-      await chooseOption(tester, questions[1].correctOptionIndex);
-      expect(find.text('Correct'), findsOneWidget);
-      expect(
-        find.text('Correct answer: ${questions[1].correctAnswer}'),
-        findsOneWidget,
-      );
-
-      await disposeScreen(tester);
-    });
-
-    testWidgets('hard question timer marks the run timed out', (tester) async {
-      await pumpScreen(tester, difficulty: SequenceMasterDifficulty.hard);
-      await startSession(tester);
-
-      for (var second = 0; second < 20; second++) {
-        await tester.pump(const Duration(seconds: 1));
-      }
-
-      expect(find.text("Time's up"), findsOneWidget);
-      await tapNext(tester);
-      expect(find.text('Sequence 2 of 12'), findsOneWidget);
-
-      await disposeScreen(tester);
-    });
-
+  group('Sequence Master Rebuild — UI & Gameplay Tests', () {
     testWidgets(
-      'perfect easy run rewards once and supports replay and difficulty change',
+      'dashboard navigates cleanly through Mode Selection (all 5 modes) and Difficulty Selection (all 4 tiers)',
       (tester) async {
-        await pumpScreen(tester, size: const Size(390, 844));
-        final initialXp = ProgressService.instance.userProfile.totalXp;
-        final initialExercises =
-            ProgressService.instance.userProfile.totalExercisesCompleted;
+        await pumpScreen(tester);
 
-        final random = Random(42);
-        final firstRun = SequenceMasterService.generateQuestions(
-          difficulty: SequenceMasterDifficulty.easy,
-          random: random,
+        expect(
+          find.byKey(const ValueKey('sequence-dashboard-view')),
+          findsOneWidget,
         );
-        final secondRun = SequenceMasterService.generateQuestions(
-          difficulty: SequenceMasterDifficulty.easy,
-          random: random,
-          excludeIds: firstRun.map((question) => question.id).toSet(),
+        expect(find.text('SEQUENCE MASTER'), findsOneWidget);
+
+        // Navigate to Mode Selection
+        await tester.tap(find.byKey(const ValueKey('sequence-modes-button')));
+        await tester.pumpAndSettle();
+
+        expect(
+          find.byKey(const ValueKey('sequence-mode-select-view')),
+          findsOneWidget,
         );
-
-        await startSession(tester);
-        await completeRun(tester, firstRun);
-
-        expect(find.text('8 / 8'), findsOneWidget);
-        expect(find.text('100% accuracy • Easy difficulty'), findsOneWidget);
-        expect(find.text('Performance 80/100'), findsOneWidget);
-        expect(find.text('+20 XP'), findsOneWidget);
-        expect(find.text('+14 logic points'), findsOneWidget);
-        for (var index = 0; index < 8; index++) {
+        for (final mode in SequenceGameMode.values) {
           expect(
-            find.byKey(ValueKey('sequence-review-$index')),
+            find.byKey(ValueKey('sequence-mode-${mode.id}')),
             findsOneWidget,
           );
         }
 
-        expect(ProgressService.instance.userProfile.totalXp, initialXp + 20);
-        expect(
-          ProgressService.instance.userProfile.totalExercisesCompleted,
-          initialExercises + 1,
+        // Select Reverse Recall
+        final reverseCard = find.byKey(
+          const ValueKey('sequence-mode-reverse_recall'),
         );
-        await drainBackgroundWork(tester);
-
-        final replay = find.byKey(const ValueKey('sequence-replay-button'));
-        await tester.ensureVisible(replay);
-        await tester.pump();
-        await tester.tap(replay);
-        await tester.pump();
-        await tester.pump(const Duration(milliseconds: 300));
-
-        expect(find.text('Sequence 1 of 8'), findsOneWidget);
-        expect(visibleSequence(tester), equals(secondRun.first.sequence));
-
-        await completeRun(tester, secondRun);
-        expect(ProgressService.instance.userProfile.totalXp, initialXp + 40);
-        expect(
-          ProgressService.instance.userProfile.totalExercisesCompleted,
-          initialExercises + 2,
-        );
-
-        final change = find.byKey(
-          const ValueKey('sequence-change-difficulty-button'),
-        );
-        await tester.ensureVisible(change);
-        await tester.pump();
-        await tester.tap(change);
+        await tester.ensureVisible(reverseCard);
+        await tester.tap(reverseCard);
         await tester.pumpAndSettle();
 
-        expect(find.text('Choose your difficulty'), findsOneWidget);
+        await tester.tap(
+          find.byKey(const ValueKey('sequence-mode-continue-button')),
+        );
+        await tester.pumpAndSettle();
+
         expect(
-          find.byKey(const ValueKey('sequence-start-button')),
+          find.byKey(const ValueKey('sequence-difficulty-select-view')),
           findsOneWidget,
         );
-        await drainBackgroundWork(tester);
+        for (final diff in SequenceGameDifficulty.values) {
+          expect(
+            find.byKey(ValueKey('sequence-difficulty-${diff.id}')),
+            findsOneWidget,
+          );
+        }
+
+        // Select Expert tier
+        final expertCard = find.byKey(
+          const ValueKey('sequence-difficulty-expert'),
+        );
+        await tester.ensureVisible(expertCard);
+        await tester.tap(expertCard);
+        await tester.pumpAndSettle();
+
+        await tester.tap(
+          find.byKey(const ValueKey('sequence-difficulty-start-button')),
+        );
+        await tester.pump();
+        await tester.pump(const Duration(milliseconds: 60));
+
+        expect(find.text('Reverse Recall'), findsOneWidget);
+        expect(find.text('REVERSE'), findsOneWidget);
+        expect(find.textContaining('Round 1 of 8'), findsOneWidget);
       },
     );
 
-    testWidgets('back to games returns through the app router', (tester) async {
-      tester.view.physicalSize = const Size(800, 1200);
-      tester.view.devicePixelRatio = 1.0;
-      addTearDown(tester.view.resetPhysicalSize);
-      addTearDown(tester.view.resetDevicePixelRatio);
+    testWidgets(
+      'completes full Color Sequence session, awards XP & achievements once, displays 8 metrics, and updates Statistics',
+      (tester) async {
+        await pumpScreen(
+          tester,
+          initialMode: SequenceGameMode.colorSequence,
+          initialDifficulty: SequenceGameDifficulty.easy,
+          seed: 77,
+        );
+        final initialXp = ProgressService.instance.userProfile.totalXp;
 
-      final router = GoRouter(
-        routes: [
-          GoRoute(
-            path: '/',
-            builder: (context, state) => Scaffold(
-              body: Center(
-                child: ElevatedButton(
-                  onPressed: () => context.push('/sequence-master'),
-                  child: const Text('Open sequence master'),
+        // Predict expected sequences cleanly using seeded Reference Engine
+        final refEngine = SequenceGameEngine(
+          initialMode: SequenceGameMode.colorSequence,
+          initialDifficulty: SequenceGameDifficulty.easy,
+          seed: 77,
+        );
+        addTearDown(refEngine.dispose);
+
+        await tester.tap(find.byKey(const ValueKey('sequence-start-button')));
+        await tester.pump();
+
+        for (var round = 0; round < 5; round++) {
+          final observed = await observeFlashedSequenceAndWaitForInput(tester);
+          final len = observed.length;
+          final expected = refEngine.generateSequence(
+            length: len,
+            tileCount: 6,
+          );
+          expect(observed, equals(expected));
+
+          for (final id in observed) {
+            await tapTile(tester, id);
+          }
+          // Let round feedback timer finish
+          await tester.pump(const Duration(milliseconds: 100));
+        }
+        await tester.pumpAndSettle();
+
+        // Results view & 8 metrics assertions
+        expect(
+          find.byKey(const ValueKey('sequence-results-view')),
+          findsOneWidget,
+        );
+        expect(find.text('Session Complete'), findsOneWidget);
+        expect(find.text('Highest Sequence'), findsOneWidget);
+        expect(find.text('Correct Answers'), findsOneWidget);
+        expect(find.text('Incorrect Answers'), findsOneWidget);
+        expect(find.text('Accuracy'), findsOneWidget);
+        expect(find.text('Avg Response'), findsOneWidget);
+        expect(find.text('Total Score'), findsOneWidget);
+        expect(find.text('Duration'), findsOneWidget);
+        expect(find.text('Best Streak'), findsOneWidget);
+        expect(find.text('5 / 5'), findsOneWidget);
+        expect(find.text('100%'), findsOneWidget);
+
+        // Verify XP, logic points & Pattern Apprentice unlocked
+        expect(
+          ProgressService.instance.userProfile.totalXp,
+          greaterThanOrEqualTo(initialXp + 45), // 20 exercise + 25 achievement
+        );
+        expect(
+          AchievementService.instance.isUnlocked('pattern_apprentice'),
+          isTrue,
+        );
+        expect(
+          AchievementService.instance.getProgress('sequence_specialist'),
+          equals(5),
+        );
+
+        // Verify Achievement SnackBar displayed, dismiss it cleanly, then open Statistics
+        expect(find.textContaining('Pattern Apprentice'), findsWidgets);
+        ScaffoldMessenger.of(
+          tester.element(find.byKey(const ValueKey('sequence-results-view'))),
+        ).hideCurrentSnackBar();
+        await tester.pumpAndSettle();
+
+        final statsBtn = find.byKey(
+          const ValueKey('sequence-results-stats-button'),
+        );
+        await tester.ensureVisible(statsBtn);
+        await tester.tap(statsBtn);
+        await tester.pumpAndSettle();
+
+        expect(
+          find.byKey(const ValueKey('sequence-stats-view')),
+          findsOneWidget,
+        );
+        expect(find.text('Mode Mastery Breakdown'), findsOneWidget);
+        expect(find.text('Recent Sessions'), findsOneWidget);
+      },
+    );
+
+    testWidgets(
+      'pause modal suspends gameplay cleanly and supports Resume, Restart, and Exit',
+      (tester) async {
+        await pumpScreen(tester);
+        await tester.tap(find.byKey(const ValueKey('sequence-start-button')));
+        await observeFlashedSequenceAndWaitForInput(tester);
+
+        // Tap Pause button
+        await tester.tap(find.byKey(const ValueKey('sequence-pause-button')));
+        await tester.pumpAndSettle();
+        expect(find.text('Color Sequence Paused'), findsOneWidget);
+        expect(find.text('Resume'), findsOneWidget);
+        expect(find.text('Restart Run'), findsOneWidget);
+        expect(find.text('Quit to Games'), findsOneWidget);
+
+        // Resume restores gameplay
+        await tester.tap(find.text('Resume'));
+        await tester.pumpAndSettle();
+        expect(find.byKey(const ValueKey('seq-tile-0')), findsOneWidget);
+
+        // App lifecycle pause + resume opens pause dialog cleanly
+        tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.paused);
+        await tester.pump();
+        tester.binding.handleAppLifecycleStateChanged(
+          AppLifecycleState.resumed,
+        );
+        await tester.pumpAndSettle();
+        expect(find.text('Color Sequence Paused'), findsOneWidget);
+
+        // Quit returns to Dashboard
+        await tester.tap(find.text('Quit to Games'));
+        await tester.pumpAndSettle();
+        expect(
+          find.byKey(const ValueKey('sequence-dashboard-view')),
+          findsOneWidget,
+        );
+      },
+    );
+
+    testWidgets(
+      'Number Recall, Shape Sequence, Reverse Recall & Speed Challenge all render interactive tiles cleanly',
+      (tester) async {
+        for (final mode in SequenceGameMode.values) {
+          await pumpScreen(tester, initialMode: mode);
+          await tester.tap(find.byKey(const ValueKey('sequence-start-button')));
+          await observeFlashedSequenceAndWaitForInput(tester);
+          for (var i = 0; i < mode.tileCount; i++) {
+            expect(find.byKey(ValueKey('seq-tile-$i')), findsOneWidget);
+          }
+          // Exit via pause -> quit cleanly so no pending timers leak
+          await tester.tap(find.byKey(const ValueKey('sequence-pause-button')));
+          await tester.pumpAndSettle();
+          await tester.tap(find.text('Quit to Games'));
+          await tester.pumpAndSettle();
+        }
+      },
+    );
+
+    testWidgets(
+      'router navigation back to games works cleanly from dashboard',
+      (tester) async {
+        tester.view.physicalSize = const Size(1024, 768);
+        tester.view.devicePixelRatio = 1.0;
+        addTearDown(tester.view.resetPhysicalSize);
+        addTearDown(tester.view.resetDevicePixelRatio);
+
+        final router = GoRouter(
+          routes: [
+            GoRoute(
+              path: '/',
+              builder: (context, state) => Scaffold(
+                body: Center(
+                  child: ElevatedButton(
+                    onPressed: () => context.push('/sequence-master'),
+                    child: const Text('Open sequence master'),
+                  ),
                 ),
               ),
             ),
-          ),
-          GoRoute(
-            path: '/sequence-master',
-            builder: (context, state) => const SequenceMasterScreen(
-              initialDifficulty: SequenceMasterDifficulty.easy,
-              randomSeed: 42,
+            GoRoute(
+              path: '/sequence-master',
+              builder: (context, state) => const SequenceMasterScreen(
+                randomSeed: 42,
+                prepareDurationOverride: Duration(milliseconds: 50),
+                feedbackDurationOverride: Duration(milliseconds: 50),
+              ),
             ),
-          ),
-        ],
-      );
-      addTearDown(router.dispose);
+          ],
+        );
+        addTearDown(router.dispose);
 
-      await tester.pumpWidget(
-        MaterialApp.router(routerConfig: router, theme: AppTheme.lightTheme),
-      );
-      await tester.pumpAndSettle();
-      await tester.tap(find.text('Open sequence master'));
-      await tester.pumpAndSettle();
+        await tester.pumpWidget(
+          MaterialApp.router(routerConfig: router, theme: AppTheme.lightTheme),
+        );
+        await tester.pumpAndSettle();
 
-      final questions = SequenceMasterService.generateQuestions(
-        difficulty: SequenceMasterDifficulty.easy,
-        random: Random(42),
-      );
-      await startSession(tester);
-      await completeRun(tester, questions);
+        await tester.tap(find.text('Open sequence master'));
+        await tester.pumpAndSettle();
+        expect(
+          find.byKey(const ValueKey('sequence-dashboard-view')),
+          findsOneWidget,
+        );
 
-      final games = find.byKey(const ValueKey('sequence-games-button'));
-      await tester.ensureVisible(games);
-      await tester.pump();
-      await tester.tap(games);
-      await tester.pumpAndSettle();
-
-      expect(find.text('Open sequence master'), findsOneWidget);
-      expect(find.text('Sequence complete'), findsNothing);
-      await drainBackgroundWork(tester);
-    });
+        await tester.tap(find.byKey(const ValueKey('sequence-back-button')));
+        await tester.pumpAndSettle();
+        expect(find.text('Open sequence master'), findsOneWidget);
+      },
+    );
 
     for (final size in viewports) {
       for (final mode in [AppThemeMode.light, AppThemeMode.dark]) {
         testWidgets(
-          'lays out without overflow at '
+          'renders dashboard and gameplay without overflow at '
           '${size.width.toInt()}x${size.height.toInt()} in ${mode.name} theme',
           (tester) async {
-            await pumpScreen(tester, size: size, mode: mode);
+            await pumpScreen(
+              tester,
+              size: size,
+              mode: mode,
+              initialMode: SequenceGameMode.numberRecall,
+            );
             expect(tester.takeException(), isNull);
 
-            await startSession(tester);
+            await tester.tap(
+              find.byKey(const ValueKey('sequence-start-button')),
+            );
+            await observeFlashedSequenceAndWaitForInput(tester);
             expect(tester.takeException(), isNull);
-            expect(find.text('Sequence 1 of 8'), findsOneWidget);
-            for (var index = 0; index < 4; index++) {
-              expect(
-                find.byKey(ValueKey('sequence-option-$index')),
-                findsOneWidget,
-              );
+            for (var i = 0; i < 9; i++) {
+              expect(find.byKey(ValueKey('seq-tile-$i')), findsOneWidget);
             }
 
-            await disposeScreen(tester);
+            // Pause & quit to clean timers cleanly
+            await tester.tap(
+              find.byKey(const ValueKey('sequence-pause-button')),
+            );
+            await tester.pumpAndSettle();
+            await tester.tap(find.text('Quit to Games'));
+            await tester.pumpAndSettle();
           },
         );
       }

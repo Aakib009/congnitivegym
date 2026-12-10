@@ -46,6 +46,7 @@ class AuthService extends ChangeNotifier {
 
   bool get isInitialized => _isInitialized;
   bool get isLoggedIn => _isLoggedIn;
+  bool get isGuest => !_isLoggedIn || _currentUser == null;
   bool get hasAccount => _hasAccount;
   UserAccount? get currentUser => _currentUser;
 

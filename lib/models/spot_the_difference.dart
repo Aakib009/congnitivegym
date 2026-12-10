@@ -97,6 +97,7 @@ class DifferenceTarget {
 /// Complete challenge model containing an image pair and verified differences.
 class SpotDifferenceChallenge {
   final String id;
+  final int levelNumber;
   final String title;
   final String themeTag;
   final SpotDifferenceDifficulty difficulty;
@@ -109,6 +110,7 @@ class SpotDifferenceChallenge {
 
   const SpotDifferenceChallenge({
     required this.id,
+    this.levelNumber = 1,
     required this.title,
     required this.themeTag,
     required this.difficulty,

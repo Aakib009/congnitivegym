@@ -233,16 +233,16 @@ void main() {
     );
 
     testWidgets(
-      '2. Default Theme: ThemeService defaults to Light Theme on launch',
+      '2. Default Theme: ThemeService defaults to Dark Theme on launch',
       (WidgetTester tester) async {
         SharedPreferences.setMockInitialValues({});
         await ThemeService.instance.init();
 
-        expect(ThemeService.instance.currentTheme, AppThemeMode.light);
+        expect(ThemeService.instance.currentTheme, AppThemeMode.dark);
         final themeData = AppTheme.getThemeData(
           ThemeService.instance.currentTheme,
         );
-        expect(themeData.brightness, Brightness.light);
+        expect(themeData.brightness, Brightness.dark);
       },
     );
 
@@ -415,11 +415,11 @@ void main() {
         );
         expect(titleInsideCardFinder, findsOneWidget);
 
-        final brainEmojiFinder = find.descendant(
+        final arenaBadgeFinder = find.descendant(
           of: rankCardFinder,
-          matching: find.text('🧠'),
+          matching: find.byIcon(Icons.shield_outlined),
         );
-        expect(brainEmojiFinder, findsOneWidget);
+        expect(arenaBadgeFinder, findsOneWidget);
       },
     );
 

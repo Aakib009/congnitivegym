@@ -74,4 +74,13 @@ flutter:
     - assets/images/Scenario/
     - assets/images/observation/
     - assets/images/spot_difference/
+    - assets/images/spot_difference/easy/level_01_study_room/
+    - assets/images/spot_difference/easy/level_02_study_desk_alt/
+    - assets/images/spot_difference/easy/level_03_living_room/
+    - assets/images/spot_difference/medium/level_06_bedroom/
+    - assets/images/spot_difference/medium/level_07_sunny_cafe/
+    - assets/images/spot_difference/medium/level_08_pastry_cafe/
+    - assets/images/spot_difference/hard/level_11_morning_cafe/
+    - assets/images/spot_difference/hard/level_12_window_cafe/
+    - assets/images/spot_difference/hard/level_13_garden_cafe/
     - assets/icons/

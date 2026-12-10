@@ -2,20 +2,28 @@ import 'package:flutter/material.dart';
 import 'package:go_router/go_router.dart';
 import 'package:google_fonts/google_fonts.dart';
 
+import '../constants/game_catalog.dart';
+import '../models/cognitive_analytics_model.dart';
+import '../models/daily_workout.dart';
 import '../models/rank_model.dart';
 import '../models/user_profile.dart';
 import '../routes/app_router.dart';
+import '../services/analytics_service.dart';
+import '../services/daily_workout_service.dart';
+import '../services/personal_best_service.dart';
 import '../services/progress_service.dart';
+import '../services/sound_service.dart';
 import '../utils/app_colors.dart';
+import '../widgets/cognitive_index_gauge.dart';
+import '../widgets/game_showcase_card.dart';
 import '../widgets/gym_card.dart';
 import '../widgets/raccoon_avatar.dart';
 import '../widgets/rank_arena_card.dart';
 import '../widgets/section_header.dart';
 
-/// Home screen for Cognitive Gym: live status and stat chips, daily
-/// challenges, discipline filters, workout modules, the adaptive top pick,
-/// daily quests and lifetime stats. Quiet chrome, one lime accent, discipline
-/// colors used only where they identify a discipline.
+/// Home screen for Cognitive Gym: Rank Arena, live Daily Challenges & missions,
+/// adaptive 3-stage Daily Brain Circuit, all 6 training modules with Personal Bests,
+/// and Cognitive Index telemetry.
 class HomeScreen extends StatefulWidget {
   const HomeScreen({super.key});
 
@@ -40,13 +48,36 @@ class _HomeScreenState extends State<HomeScreen> {
     final isDark = theme.brightness == Brightness.dark;
 
     return ListenableBuilder(
-      listenable: ProgressService.instance,
+      listenable: Listenable.merge([
+        ProgressService.instance,
+        DailyWorkoutService.instance,
+        PersonalBestService.instance,
+        AnalyticsService.instance,
+      ]),
       builder: (context, _) {
         final user = ProgressService.instance.userProfile;
         final currentRank = CognitiveRank.getRankForProfile(user);
+        final analytics = AnalyticsService.instance.analyticsData;
+        final daily = DailyWorkoutService.instance;
+        final rating = DailyWorkoutService.computeCognitiveRating(
+          user: user,
+          analytics: analytics,
+        );
+        final circuit = daily.getDailyCircuit(analytics: analytics);
+        final notifications = daily.buildNotifications(
+          user: user,
+          analytics: analytics,
+        );
+        final hasHighlights = notifications.any((n) => n.isHighlight);
 
         return Scaffold(
-          appBar: _buildTopBar(context, user, currentRank),
+          appBar: _buildTopBar(
+            context,
+            user,
+            currentRank,
+            notifications,
+            hasHighlights,
+          ),
           body: SafeArea(
             child: LayoutBuilder(
               builder: (context, constraints) {
@@ -57,7 +88,15 @@ class _HomeScreenState extends State<HomeScreen> {
                   children: [
                     RankArenaCard(user: user),
                     const SizedBox(height: 16),
-                    _buildDailyChallengesBanner(context, user, isDark),
+                    _buildDailyChallengesBanner(context, daily, isDark),
+                    const SizedBox(height: 16),
+                    _buildDailyCircuitCard(
+                      context,
+                      daily,
+                      circuit,
+                      analytics,
+                      isDark,
+                    ),
                     const SizedBox(height: 16),
                     _buildCategoryFilterSection(context, isDark),
                     const SizedBox(height: 16),
@@ -70,10 +109,16 @@ class _HomeScreenState extends State<HomeScreen> {
                   children: [
                     const SectionHeader(
                       title: 'Telemetry overview',
-                      subtitle: 'Cognitive metrics for the active session',
+                      subtitle: 'Cognitive Index and live performance metrics',
                     ),
                     const SizedBox(height: 8),
-                    _buildTelemetryGrid(context, user, isDark),
+                    CognitiveIndexGauge(
+                      rating: rating,
+                      onTrainRecommended: () =>
+                          context.push(rating.recommendedRoute),
+                    ),
+                    const SizedBox(height: 12),
+                    _buildTelemetryGrid(context, user, daily, isDark),
                   ],
                 );
 
@@ -118,7 +163,14 @@ class _HomeScreenState extends State<HomeScreen> {
     BuildContext context,
     UserProfile user,
     CognitiveRank currentRank,
+    List<PlatformNotificationItem> notifications,
+    bool hasHighlights,
   ) {
+    final isDark = Theme.of(context).brightness == Brightness.dark;
+    final badgeColor = isDark
+        ? AppColors.brandLime
+        : AppColors.primaryLimeLight;
+
     return AppBar(
       leadingWidth: 64,
       leading: Padding(
@@ -136,20 +188,37 @@ class _HomeScreenState extends State<HomeScreen> {
       ),
       title: Text(
         'Cognitive Gym',
-        style: (Theme.of(context).appBarTheme.titleTextStyle ??
-                GoogleFonts.rajdhani(
-                  fontWeight: FontWeight.w600,
-                  letterSpacing: 0.2,
-                ))
-            .copyWith(
-          fontSize: 22,
-        ),
+        style:
+            (Theme.of(context).appBarTheme.titleTextStyle ??
+                    GoogleFonts.rajdhani(
+                      fontWeight: FontWeight.w600,
+                      letterSpacing: 0.2,
+                    ))
+                .copyWith(fontSize: 22),
       ),
       actions: [
-        IconButton(
-          icon: const Icon(Icons.notifications_none_outlined),
-          tooltip: 'Notifications',
-          onPressed: () => _showNotificationsDialog(context),
+        Stack(
+          alignment: Alignment.center,
+          children: [
+            IconButton(
+              icon: const Icon(Icons.notifications_none_outlined),
+              tooltip: 'Notifications',
+              onPressed: () => _showNotificationsDialog(context, notifications),
+            ),
+            if (hasHighlights)
+              Positioned(
+                right: 11,
+                top: 11,
+                child: Container(
+                  width: 7,
+                  height: 7,
+                  decoration: BoxDecoration(
+                    color: badgeColor,
+                    shape: BoxShape.circle,
+                  ),
+                ),
+              ),
+          ],
         ),
         IconButton(
           icon: const Icon(Icons.insights_outlined),
@@ -161,21 +230,27 @@ class _HomeScreenState extends State<HomeScreen> {
     );
   }
 
-  void _showNotificationsDialog(BuildContext context) {
+  void _showNotificationsDialog(
+    BuildContext context,
+    List<PlatformNotificationItem> items,
+  ) {
     final theme = Theme.of(context);
     final isDark = theme.brightness == Brightness.dark;
+    final lime = isDark ? AppColors.brandLime : AppColors.primaryLimeLight;
 
     showDialog(
       context: context,
       builder: (ctx) {
         return AlertDialog(
-          backgroundColor:
-              isDark ? AppColors.surface : AppColors.surfaceLightClean,
+          backgroundColor: isDark
+              ? AppColors.surface
+              : AppColors.surfaceLightClean,
           shape: RoundedRectangleBorder(
             borderRadius: BorderRadius.circular(16),
             side: BorderSide(
-              color:
-                  isDark ? AppColors.borderSubtle : AppColors.borderLightClean,
+              color: isDark
+                  ? AppColors.borderSubtle
+                  : AppColors.borderLightClean,
             ),
           ),
           title: Row(
@@ -193,8 +268,9 @@ class _HomeScreenState extends State<HomeScreen> {
                 style: GoogleFonts.barlowCondensed(
                   fontSize: 18,
                   fontWeight: FontWeight.w600,
-                  color:
-                      isDark ? AppColors.textPrimary : AppColors.textPrimaryLight,
+                  color: isDark
+                      ? AppColors.textPrimary
+                      : AppColors.textPrimaryLight,
                 ),
               ),
             ],
@@ -203,33 +279,15 @@ class _HomeScreenState extends State<HomeScreen> {
             mainAxisSize: MainAxisSize.min,
             crossAxisAlignment: CrossAxisAlignment.start,
             children: [
-              _buildNotificationItem(
-                title: 'Cognitive radar active',
-                desc:
-                    'Your 4 core cognitive disciplines are calibrated and ready for daily conditioning.',
-                time: 'Just now',
-                color: AppColors.memoryBlue,
-                isDark: isDark,
-              ),
-              const SizedBox(height: 12),
-              _buildNotificationItem(
-                title: 'Daily streak protected',
-                desc:
-                    'Complete any cognitive drill today to extend your streak multiplier.',
-                time: 'Today',
-                color:
-                    isDark ? AppColors.brandLime : AppColors.primaryLimeLight,
-                isDark: isDark,
-              ),
-              const SizedBox(height: 12),
-              _buildNotificationItem(
-                title: 'Cognitive rank assessment ready',
-                desc:
-                    'Balance mastery across creativity, observation, logic, and decision to level up.',
-                time: 'Cycle 1',
-                color: AppColors.eventOrange,
-                isDark: isDark,
-              ),
+              for (var i = 0; i < items.length; i++) ...[
+                _buildNotificationItem(
+                  context: ctx,
+                  item: items[i],
+                  color: items[i].isHighlight ? lime : AppColors.memoryBlue,
+                  isDark: isDark,
+                ),
+                if (i != items.length - 1) const SizedBox(height: 12),
+              ],
             ],
           ),
           actions: [
@@ -244,86 +302,92 @@ class _HomeScreenState extends State<HomeScreen> {
   }
 
   Widget _buildNotificationItem({
-    required String title,
-    required String desc,
-    required String time,
+    required BuildContext context,
+    required PlatformNotificationItem item,
     required Color color,
     required bool isDark,
   }) {
-    return Row(
-      crossAxisAlignment: CrossAxisAlignment.start,
-      children: [
-        Container(
-          margin: const EdgeInsets.only(top: 6),
-          width: 6,
-          height: 6,
-          decoration: BoxDecoration(color: color, shape: BoxShape.circle),
-        ),
-        const SizedBox(width: 8),
-        Expanded(
-          child: Column(
-            crossAxisAlignment: CrossAxisAlignment.start,
-            children: [
-              Row(
-                mainAxisAlignment: MainAxisAlignment.spaceBetween,
-                children: [
-                  Flexible(
-                    child: Text(
-                      title,
-                      style: GoogleFonts.plusJakartaSans(
-                        fontSize: 13,
-                        fontWeight: FontWeight.w500,
-                        color: isDark
-                            ? AppColors.textPrimary
-                            : AppColors.textPrimaryLight,
-                      ),
-                      maxLines: 1,
-                      overflow: TextOverflow.ellipsis,
-                    ),
-                  ),
-                  const SizedBox(width: 8),
-                  Text(
-                    time,
-                    style: GoogleFonts.plusJakartaSans(
-                      fontSize: 10,
-                      color: isDark
-                          ? AppColors.textMuted
-                          : AppColors.textMutedLight,
-                    ),
-                  ),
-                ],
-              ),
-              const SizedBox(height: 4),
-              Text(
-                desc,
-                style: GoogleFonts.plusJakartaSans(
-                  fontSize: 11,
-                  color: isDark
-                      ? AppColors.textSecondary
-                      : AppColors.textSecondaryLight,
-                ),
-              ),
-            ],
+    return InkWell(
+      onTap: item.actionRoute != null
+          ? () {
+              Navigator.pop(context);
+              this.context.push(item.actionRoute!);
+            }
+          : null,
+      borderRadius: BorderRadius.circular(8),
+      child: Row(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Container(
+            margin: const EdgeInsets.only(top: 6),
+            width: 6,
+            height: 6,
+            decoration: BoxDecoration(color: color, shape: BoxShape.circle),
           ),
-        ),
-      ],
+          const SizedBox(width: 8),
+          Expanded(
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Row(
+                  mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                  children: [
+                    Flexible(
+                      child: Text(
+                        item.title,
+                        style: GoogleFonts.plusJakartaSans(
+                          fontSize: 13,
+                          fontWeight: FontWeight.w600,
+                          color: isDark
+                              ? AppColors.textPrimary
+                              : AppColors.textPrimaryLight,
+                        ),
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                      ),
+                    ),
+                    const SizedBox(width: 8),
+                    Text(
+                      item.tag,
+                      style: GoogleFonts.barlowCondensed(
+                        fontSize: 11,
+                        fontWeight: FontWeight.w600,
+                        color: color,
+                      ),
+                    ),
+                  ],
+                ),
+                const SizedBox(height: 3),
+                Text(
+                  item.description,
+                  style: GoogleFonts.plusJakartaSans(
+                    fontSize: 11,
+                    color: isDark
+                        ? AppColors.textSecondary
+                        : AppColors.textSecondaryLight,
+                  ),
+                ),
+              ],
+            ),
+          ),
+        ],
+      ),
     );
   }
 
-  /// Daily challenges: progress as a number, lime only on the bar.
+  /// Daily challenges: real today-scoped domain progress, countdown to reset,
+  /// and claimable daily missions.
   Widget _buildDailyChallengesBanner(
     BuildContext context,
-    UserProfile user,
+    DailyWorkoutService daily,
     bool isDark,
   ) {
-    final exercisesCompleted = user.totalExercisesCompleted;
     const targetExercises = 4;
-    final completedInCycle = exercisesCompleted == 0
-        ? 0
-        : (exercisesCompleted % targetExercises == 0
-            ? targetExercises
-            : exercisesCompleted % targetExercises);
-    final progress = (completedInCycle / targetExercises).clamp(0.0, 1.0);
+    final completedInDay = daily.completedToday.clamp(0, targetExercises);
+    final progress = (completedInDay / targetExercises).clamp(0.0, 1.0);
+    final domainsToday = daily.completedDomainsToday;
+    final quests = daily.getDailyQuests();
+    final timeLeft = DailyWorkoutService.formatTimeUntilMidnight();
 
     return GymCard(
       padding: const EdgeInsets.all(16),
@@ -349,7 +413,7 @@ class _HomeScreenState extends State<HomeScreen> {
                     ),
                     const SizedBox(height: 2),
                     Text(
-                      'Complete to earn daily rewards and token bonus',
+                      'Train across domains today to unlock bonus mission XP',
                       style: GoogleFonts.plusJakartaSans(
                         fontSize: 11,
                         color: isDark
@@ -373,12 +437,12 @@ class _HomeScreenState extends State<HomeScreen> {
                           ? AppColors.textMuted
                           : AppColors.textMutedLight,
                     ),
-                    const SizedBox(width: 6),
+                    const SizedBox(width: 4),
                     Text(
-                      '10:12',
-                      style: GoogleFonts.barlowCondensed(
-                        fontSize: 12,
-                        fontWeight: FontWeight.w500,
+                      timeLeft,
+                      style: GoogleFonts.spaceGrotesk(
+                        fontSize: 11,
+                        fontWeight: FontWeight.w600,
                         color: isDark
                             ? AppColors.textMuted
                             : AppColors.textMutedLight,
@@ -398,17 +462,18 @@ class _HomeScreenState extends State<HomeScreen> {
                   : AppColors.groundLight,
               borderRadius: BorderRadius.circular(8),
               border: Border.all(
-                color:
-                    isDark ? AppColors.borderSubtle : AppColors.borderLightClean,
+                color: isDark
+                    ? AppColors.borderSubtle
+                    : AppColors.borderLightClean,
               ),
             ),
             child: Row(
               children: [
                 Text(
-                  '$completedInCycle of $targetExercises',
+                  '$completedInDay of $targetExercises',
                   style: GoogleFonts.barlowCondensed(
                     fontSize: 14,
-                    fontWeight: FontWeight.w500,
+                    fontWeight: FontWeight.w600,
                     color: isDark
                         ? AppColors.textPrimary
                         : AppColors.textPrimaryLight,
@@ -434,10 +499,17 @@ class _HomeScreenState extends State<HomeScreen> {
                 ),
                 const SizedBox(width: 12),
                 Icon(
-                  Icons.emoji_events_outlined,
+                  completedInDay >= targetExercises
+                      ? Icons.emoji_events_rounded
+                      : Icons.emoji_events_outlined,
                   size: 16,
-                  color:
-                      isDark ? AppColors.textMuted : AppColors.textMutedLight,
+                  color: completedInDay >= targetExercises
+                      ? (isDark
+                            ? AppColors.brandLime
+                            : AppColors.primaryLimeLight)
+                      : (isDark
+                            ? AppColors.textMuted
+                            : AppColors.textMutedLight),
                 ),
               ],
             ),
@@ -448,7 +520,7 @@ class _HomeScreenState extends State<HomeScreen> {
               _buildDomainMissionChip(
                 label: 'Creativity',
                 color: AppColors.mathYellow,
-                isCompleted: user.creativityPoints > 0,
+                isCompleted: domainsToday.contains('CREATIVITY'),
                 isDark: isDark,
                 onTap: () => context.push(AppRouter.storyBuilderRoute),
               ),
@@ -456,15 +528,15 @@ class _HomeScreenState extends State<HomeScreen> {
               _buildDomainMissionChip(
                 label: 'Observation',
                 color: AppColors.memoryBlue,
-                isCompleted: user.observationPoints > 0,
+                isCompleted: domainsToday.contains('OBSERVATION'),
                 isDark: isDark,
-                onTap: () => context.push(AppRouter.observationChallengeRoute),
+                onTap: () => context.push(AppRouter.spotTheDifferenceRoute),
               ),
               const SizedBox(width: 8),
               _buildDomainMissionChip(
                 label: 'Decision',
                 color: AppColors.eventOrange,
-                isCompleted: user.decisionMakingPoints > 0,
+                isCompleted: domainsToday.contains('DECISION'),
                 isDark: isDark,
                 onTap: () => context.push(AppRouter.scenarioLabRoute),
               ),
@@ -472,13 +544,375 @@ class _HomeScreenState extends State<HomeScreen> {
               _buildDomainMissionChip(
                 label: 'Logic',
                 color: AppColors.puzzleGreen,
-                isCompleted: user.logicPoints > 0,
+                isCompleted: domainsToday.contains('LOGIC'),
                 isDark: isDark,
-                onTap: () => context.push(AppRouter.debateArenaRoute),
+                onTap: () => context.push(AppRouter.sequenceMasterRoute),
               ),
             ],
           ),
+          const SizedBox(height: 12),
+          // Daily Missions strip
+          Column(
+            children: [
+              for (var i = 0; i < quests.length; i++) ...[
+                _buildDailyMissionRow(context, daily, quests[i], isDark),
+                if (i != quests.length - 1) const SizedBox(height: 6),
+              ],
+            ],
+          ),
         ],
+      ),
+    );
+  }
+
+  Widget _buildDailyMissionRow(
+    BuildContext context,
+    DailyWorkoutService daily,
+    DailyQuest quest,
+    bool isDark,
+  ) {
+    final lime = isDark ? AppColors.brandLime : AppColors.primaryLimeLight;
+    final muted = isDark ? AppColors.textMuted : AppColors.textMutedLight;
+
+    return Container(
+      padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 8),
+      decoration: BoxDecoration(
+        color: isDark
+            ? AppColors.surfaceContainerLowest
+            : AppColors.groundLight,
+        borderRadius: BorderRadius.circular(8),
+        border: Border.all(
+          color: quest.isCompleted && !quest.isClaimed
+              ? lime.withAlpha(140)
+              : (isDark ? AppColors.borderSubtle : AppColors.borderLightClean),
+        ),
+      ),
+      child: Row(
+        children: [
+          Icon(
+            quest.isClaimed
+                ? Icons.verified_rounded
+                : (quest.isCompleted
+                      ? Icons.card_giftcard_rounded
+                      : Icons.track_changes_outlined),
+            size: 16,
+            color: quest.isCompleted ? lime : muted,
+          ),
+          const SizedBox(width: 8),
+          Expanded(
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Text(
+                  quest.title,
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  style: GoogleFonts.plusJakartaSans(
+                    fontSize: 12,
+                    fontWeight: FontWeight.w600,
+                    color: isDark
+                        ? AppColors.textPrimary
+                        : AppColors.textPrimaryLight,
+                  ),
+                ),
+                Text(
+                  '${quest.description} (${quest.currentProgress}/${quest.targetProgress})',
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  style: GoogleFonts.plusJakartaSans(
+                    fontSize: 10,
+                    color: muted,
+                  ),
+                ),
+              ],
+            ),
+          ),
+          const SizedBox(width: 8),
+          if (quest.isClaimed)
+            Text(
+              'CLAIMED',
+              style: GoogleFonts.barlowCondensed(
+                fontSize: 11,
+                fontWeight: FontWeight.w700,
+                color: AppColors.accentEmerald,
+              ),
+            )
+          else if (quest.isCompleted)
+            FilledButton(
+              onPressed: () async {
+                SoundService.instance.playRewardSuccess();
+                await daily.claimQuestReward(quest.id);
+              },
+              style: FilledButton.styleFrom(
+                padding: const EdgeInsets.symmetric(
+                  horizontal: 10,
+                  vertical: 4,
+                ),
+                minimumSize: Size.zero,
+                tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+              ),
+              child: Text('Claim +${quest.xpReward} XP'),
+            )
+          else
+            TextButton(
+              onPressed: () => context.push(quest.targetRoute),
+              style: TextButton.styleFrom(
+                padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
+                minimumSize: Size.zero,
+                tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+              ),
+              child: Text('+${quest.xpReward} XP'),
+            ),
+        ],
+      ),
+    );
+  }
+
+  /// Guided 3-Stage Daily Brain Circuit playlist.
+  Widget _buildDailyCircuitCard(
+    BuildContext context,
+    DailyWorkoutService daily,
+    List<DailyCircuitStage> stages,
+    CognitiveAnalyticsData analytics,
+    bool isDark,
+  ) {
+    final lime = isDark ? AppColors.brandLime : AppColors.primaryLimeLight;
+    final completedCount = stages.where((s) => s.isCompleted).length;
+    final nextStage = stages.where((s) => !s.isCompleted).firstOrNull;
+    final allDone = nextStage == null;
+
+    return GymCard(
+      padding: const EdgeInsets.all(16),
+      borderColor: allDone ? lime.withAlpha(140) : null,
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Row(
+            children: [
+              Expanded(
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Text(
+                      'Daily brain circuit',
+                      style: GoogleFonts.barlowCondensed(
+                        fontSize: 18,
+                        fontWeight: FontWeight.w600,
+                        color: isDark
+                            ? AppColors.textPrimary
+                            : AppColors.textPrimaryLight,
+                      ),
+                    ),
+                    const SizedBox(height: 2),
+                    Text(
+                      '3-Stage targeted workout playlist • $completedCount/3 stages completed',
+                      style: GoogleFonts.plusJakartaSans(
+                        fontSize: 11,
+                        color: isDark
+                            ? AppColors.textSecondary
+                            : AppColors.textSecondaryLight,
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+              Container(
+                padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
+                decoration: BoxDecoration(
+                  color: lime.withAlpha(isDark ? 28 : 18),
+                  borderRadius: BorderRadius.circular(6),
+                  border: Border.all(color: lime.withAlpha(100)),
+                ),
+                child: Text(
+                  '+${DailyWorkoutService.circuitBonusXp} XP',
+                  style: GoogleFonts.spaceGrotesk(
+                    fontSize: 11,
+                    fontWeight: FontWeight.w700,
+                    color: lime,
+                  ),
+                ),
+              ),
+            ],
+          ),
+          const SizedBox(height: 12),
+          LayoutBuilder(
+            builder: (context, constraints) {
+              final narrow = constraints.maxWidth < 560;
+              final tiles = [
+                for (final s in stages)
+                  _buildCircuitStageTile(context, s, isDark),
+              ];
+              if (narrow) {
+                return Column(
+                  children: [
+                    for (var i = 0; i < tiles.length; i++) ...[
+                      tiles[i],
+                      if (i != tiles.length - 1) const SizedBox(height: 8),
+                    ],
+                  ],
+                );
+              }
+              return IntrinsicHeight(
+                child: Row(
+                  crossAxisAlignment: CrossAxisAlignment.stretch,
+                  children: [
+                    Expanded(child: tiles[0]),
+                    const SizedBox(width: 8),
+                    Expanded(child: tiles[1]),
+                    const SizedBox(width: 8),
+                    Expanded(child: tiles[2]),
+                  ],
+                ),
+              );
+            },
+          ),
+          const SizedBox(height: 12),
+          if (!allDone)
+            FilledButton(
+              onPressed: () {
+                SoundService.instance.playNavigation();
+                context.push(nextStage.route);
+              },
+              style: FilledButton.styleFrom(
+                minimumSize: const Size(double.infinity, 42),
+              ),
+              child: Row(
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  const Icon(Icons.play_arrow_rounded, size: 18),
+                  const SizedBox(width: 8),
+                  Flexible(
+                    child: Text(
+                      'Launch Stage ${nextStage.stageNumber}: ${nextStage.title}',
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                    ),
+                  ),
+                ],
+              ),
+            )
+          else if (!daily.isCircuitBonusClaimed)
+            FilledButton(
+              onPressed: () async {
+                SoundService.instance.playLevelUp();
+                await daily.claimCircuitBonus(analytics: analytics);
+              },
+              style: FilledButton.styleFrom(
+                minimumSize: const Size(double.infinity, 42),
+              ),
+              child: const Row(
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  Icon(Icons.bolt_rounded, size: 18),
+                  SizedBox(width: 8),
+                  Flexible(
+                    child: Text(
+                      'Claim +${DailyWorkoutService.circuitBonusXp} XP Circuit Bonus',
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                    ),
+                  ),
+                ],
+              ),
+            )
+          else
+            Center(
+              child: Text(
+                'Daily brain circuit completed (+${DailyWorkoutService.circuitBonusXp} XP claimed)',
+                style: GoogleFonts.plusJakartaSans(
+                  fontSize: 12,
+                  fontWeight: FontWeight.w600,
+                  color: AppColors.accentEmerald,
+                ),
+              ),
+            ),
+        ],
+      ),
+    );
+  }
+
+  Widget _buildCircuitStageTile(
+    BuildContext context,
+    DailyCircuitStage stage,
+    bool isDark,
+  ) {
+    final gameMeta = GameCatalog.byExerciseType[stage.gameId];
+    final accent = gameMeta?.accentColor ?? AppColors.brandLime;
+
+    return InkWell(
+      onTap: () => context.push(stage.route),
+      borderRadius: BorderRadius.circular(8),
+      child: Container(
+        padding: const EdgeInsets.all(10),
+        decoration: BoxDecoration(
+          color: stage.isCompleted
+              ? AppColors.accentEmerald.withAlpha(isDark ? 22 : 14)
+              : (isDark
+                    ? AppColors.surfaceContainerLowest
+                    : AppColors.groundLight),
+          borderRadius: BorderRadius.circular(8),
+          border: Border.all(
+            color: stage.isCompleted
+                ? AppColors.accentEmerald.withAlpha(120)
+                : (isDark
+                      ? AppColors.borderSubtle
+                      : AppColors.borderLightClean),
+          ),
+        ),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Row(
+              mainAxisAlignment: MainAxisAlignment.spaceBetween,
+              children: [
+                Text(
+                  'STAGE ${stage.stageNumber}',
+                  style: GoogleFonts.barlowCondensed(
+                    fontSize: 11,
+                    fontWeight: FontWeight.w700,
+                    color: stage.isCompleted ? AppColors.accentEmerald : accent,
+                  ),
+                ),
+                Icon(
+                  stage.isCompleted
+                      ? Icons.check_circle_rounded
+                      : Icons.radio_button_unchecked,
+                  size: 14,
+                  color: stage.isCompleted
+                      ? AppColors.accentEmerald
+                      : (isDark
+                            ? AppColors.textMuted
+                            : AppColors.textMutedLight),
+                ),
+              ],
+            ),
+            const SizedBox(height: 4),
+            Text(
+              stage.title,
+              maxLines: 1,
+              overflow: TextOverflow.ellipsis,
+              style: GoogleFonts.barlowCondensed(
+                fontSize: 14,
+                fontWeight: FontWeight.w600,
+                color: isDark
+                    ? AppColors.textPrimary
+                    : AppColors.textPrimaryLight,
+              ),
+            ),
+            const SizedBox(height: 2),
+            Text(
+              stage.rationale,
+              maxLines: 2,
+              overflow: TextOverflow.ellipsis,
+              style: GoogleFonts.plusJakartaSans(
+                fontSize: 10,
+                color: isDark
+                    ? AppColors.textSecondary
+                    : AppColors.textSecondaryLight,
+              ),
+            ),
+          ],
+        ),
       ),
     );
   }
@@ -500,30 +934,26 @@ class _HomeScreenState extends State<HomeScreen> {
             color: isCompleted
                 ? color.withAlpha(isDark ? 24 : 18)
                 : (isDark
-                    ? AppColors.surfaceContainerLowest
-                    : AppColors.groundLight),
+                      ? AppColors.surfaceContainerLowest
+                      : AppColors.groundLight),
             borderRadius: BorderRadius.circular(6),
             border: Border.all(
               color: isCompleted
                   ? color.withAlpha(110)
                   : (isDark
-                      ? AppColors.borderSubtle
-                      : AppColors.borderLightClean),
+                        ? AppColors.borderSubtle
+                        : AppColors.borderLightClean),
             ),
           ),
           child: Row(
             mainAxisAlignment: MainAxisAlignment.center,
             children: [
               Icon(
-                isCompleted
-                    ? Icons.check_circle
-                    : Icons.radio_button_unchecked,
+                isCompleted ? Icons.check_circle : Icons.radio_button_unchecked,
                 size: 12,
                 color: isCompleted
                     ? color
-                    : (isDark
-                        ? AppColors.textMuted
-                        : AppColors.textMutedLight),
+                    : (isDark ? AppColors.textMuted : AppColors.textMutedLight),
               ),
               const SizedBox(width: 6),
               Flexible(
@@ -537,8 +967,8 @@ class _HomeScreenState extends State<HomeScreen> {
                     color: isCompleted
                         ? color
                         : (isDark
-                            ? AppColors.textSecondary
-                            : AppColors.textSecondaryLight),
+                              ? AppColors.textSecondary
+                              : AppColors.textSecondaryLight),
                   ),
                 ),
               ),
@@ -574,12 +1004,7 @@ class _HomeScreenState extends State<HomeScreen> {
       child: Row(
         children: [
           for (final (label, id) in _categoryTabs) ...[
-            _buildCategoryTab(
-              context,
-              label: label,
-              id: id,
-              isDark: isDark,
-            ),
+            _buildCategoryTab(context, label: label, id: id, isDark: isDark),
             if (id != _categoryTabs.last.$2) const SizedBox(width: 8),
           ],
         ],
@@ -595,301 +1020,165 @@ class _HomeScreenState extends State<HomeScreen> {
   }) {
     final isSelected = _selectedCategory == id;
 
-    return Padding(
-      padding: EdgeInsets.zero,
-      child: InkWell(
-        onTap: () {
-          setState(() {
-            _selectedCategory = id;
-          });
-        },
-        borderRadius: BorderRadius.circular(8),
-        child: AnimatedContainer(
-          duration: const Duration(milliseconds: 150),
-          padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
-          decoration: BoxDecoration(
+    return InkWell(
+      onTap: () {
+        setState(() {
+          _selectedCategory = id;
+        });
+      },
+      borderRadius: BorderRadius.circular(8),
+      child: AnimatedContainer(
+        duration: const Duration(milliseconds: 150),
+        padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
+        decoration: BoxDecoration(
+          color: isSelected
+              ? (isDark ? AppColors.surfaceContainerHigh : AppColors.cardLight)
+              : (isDark ? AppColors.surfaceContainer : AppColors.cardLight),
+          borderRadius: BorderRadius.circular(8),
+          border: Border.all(
             color: isSelected
                 ? (isDark
-                    ? AppColors.surfaceContainerHigh
-                    : AppColors.cardLight)
-                : (isDark
-                    ? AppColors.surfaceContainer
-                    : AppColors.cardLight),
-            borderRadius: BorderRadius.circular(8),
-            border: Border.all(
-              color: isSelected
-                  ? (isDark
                       ? AppColors.borderDarkStrong
                       : AppColors.borderLightStrong)
-                  : (isDark
+                : (isDark
                       ? AppColors.borderSubtle
                       : AppColors.borderLightClean),
-            ),
           ),
-          child: Text(
-            label,
-            style: GoogleFonts.barlowCondensed(
-              fontSize: 13,
-              fontWeight: isSelected ? FontWeight.w600 : FontWeight.w500,
-              color: isSelected
-                  ? (isDark
-                      ? AppColors.brandLime
-                      : AppColors.primaryLimeLight)
-                  : (isDark
+        ),
+        child: Text(
+          label,
+          style: GoogleFonts.barlowCondensed(
+            fontSize: 13,
+            fontWeight: isSelected ? FontWeight.w600 : FontWeight.w500,
+            color: isSelected
+                ? (isDark ? AppColors.brandLime : AppColors.primaryLimeLight)
+                : (isDark
                       ? AppColors.textSecondary
                       : AppColors.textSecondaryLight),
-            ),
           ),
         ),
       ),
     );
   }
 
-  /// Workout modules: quiet chrome, discipline color only on the tag dot.
+  /// All 6 workout modules from GameCatalog with Personal Best badges.
   Widget _buildWorkoutModulesGrid(BuildContext context, bool isDark) {
-    final modules = [
-      {
-        'id': 'CREATIVITY',
-        'title': 'Story builder',
-        'subtitle': 'Synthesize creative narratives with dynamic word constraints',
-        'tag': 'Creativity',
-        'tagColor': AppColors.mathYellow,
-        'icon': Icons.auto_stories_outlined,
-        'mode': '1v1 ranked',
-        'route': AppRouter.storyBuilderRoute,
-      },
-      {
-        'id': 'OBSERVATION',
-        'title': 'Observation challenge',
-        'subtitle': 'Timed visual detail and memory recall under graded focus clocks',
-        'tag': 'Observation',
-        'tagColor': AppColors.memoryBlue,
-        'icon': Icons.visibility_outlined,
-        'mode': 'Adaptive trial',
-        'route': AppRouter.observationChallengeRoute,
-      },
-      {
-        'id': 'DECISION',
-        'title': 'Scenario lab',
-        'subtitle': 'Multi-branching dilemma analysis and strategic trade-offs',
-        'tag': 'Decision',
-        'tagColor': AppColors.eventOrange,
-        'icon': Icons.alt_route_outlined,
-        'mode': 'Decision tree',
-        'route': AppRouter.scenarioLabRoute,
-      },
-      {
-        'id': 'LOGIC',
-        'title': 'Debate arena',
-        'subtitle': 'Structured sparring across philosophy, ethics and logic',
-        'tag': 'Logic',
-        'tagColor': AppColors.puzzleGreen,
-        'icon': Icons.forum_outlined,
-        'mode': 'Dialectical sparring',
-        'route': AppRouter.debateArenaRoute,
-      },
-    ];
-
     final filtered = _selectedCategory == 'ALL'
-        ? modules
-        : modules.where((m) => m['id'] == _selectedCategory).toList();
+        ? GameCatalog.allGames
+        : GameCatalog.allGames
+              .where((g) => g.category.toUpperCase() == _selectedCategory)
+              .toList();
 
-    return Column(
-      children: filtered.map((mod) {
-        final title = mod['title'] as String;
-        final subtitle = mod['subtitle'] as String;
-        final tag = mod['tag'] as String;
-        final tagColor = mod['tagColor'] as Color;
-        final icon = mod['icon'] as IconData;
-        final mode = mod['mode'] as String;
-        final route = mod['route'] as String;
-
-        return Padding(
-          padding: const EdgeInsets.only(bottom: 12),
-          child: GymCard(
-            onTap: () => context.push(route),
-            padding: const EdgeInsets.all(16),
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                Row(
-                  mainAxisAlignment: MainAxisAlignment.spaceBetween,
-                  children: [
-                    Row(
-                      mainAxisSize: MainAxisSize.min,
-                      children: [
-                        Container(
-                          width: 6,
-                          height: 6,
-                          decoration: BoxDecoration(
-                            color: tagColor,
-                            shape: BoxShape.circle,
-                          ),
-                        ),
-                        const SizedBox(width: 6),
-                        Text(
-                          tag,
-                          style: GoogleFonts.barlowCondensed(
-                            fontSize: 11,
-                            fontWeight: FontWeight.w500,
-                            color: tagColor,
-                          ),
-                        ),
-                      ],
-                    ),
-                    Icon(
-                      Icons.chevron_right,
-                      size: 18,
-                      color: isDark
-                          ? AppColors.textMuted
-                          : AppColors.textMutedLight,
-                    ),
-                  ],
+    return LayoutBuilder(
+      builder: (context, constraints) {
+        final twoColumns = constraints.maxWidth >= 600;
+        if (!twoColumns) {
+          return Column(
+            children: [
+              for (final mod in filtered)
+                Padding(
+                  padding: const EdgeInsets.only(bottom: 12),
+                  child: _buildModuleCard(context, mod, isDark),
                 ),
-                const SizedBox(height: 12),
-                Row(
-                  crossAxisAlignment: CrossAxisAlignment.start,
+            ],
+          );
+        }
+
+        final rows = <Widget>[];
+        for (int i = 0; i < filtered.length; i += 2) {
+          final first = filtered[i];
+          final second = i + 1 < filtered.length ? filtered[i + 1] : null;
+          rows.add(
+            Padding(
+              padding: const EdgeInsets.only(bottom: 12),
+              child: IntrinsicHeight(
+                child: Row(
+                  crossAxisAlignment: CrossAxisAlignment.stretch,
                   children: [
-                    Container(
-                      width: 44,
-                      height: 44,
-                      decoration: BoxDecoration(
-                        color: isDark
-                            ? AppColors.surfaceContainerHigh
-                            : AppColors.groundLight,
-                        borderRadius: BorderRadius.circular(10),
-                        border: Border.all(
-                          color: isDark
-                              ? AppColors.borderSubtle
-                              : AppColors.borderLightClean,
-                        ),
-                      ),
-                      child: Icon(
-                        icon,
-                        size: 20,
-                        color: isDark
-                            ? AppColors.textSecondary
-                            : AppColors.textSecondaryLight,
-                      ),
-                    ),
+                    Expanded(child: _buildModuleCard(context, first, isDark)),
                     const SizedBox(width: 12),
                     Expanded(
-                      child: Column(
-                        crossAxisAlignment: CrossAxisAlignment.start,
-                        children: [
-                          Text(
-                            title,
-                            style: GoogleFonts.barlowCondensed(
-                              fontSize: 17,
-                              fontWeight: FontWeight.w600,
-                              color: isDark
-                                  ? AppColors.textPrimary
-                                  : AppColors.textPrimaryLight,
-                            ),
-                          ),
-                          const SizedBox(height: 2),
-                          Text(
-                            subtitle,
-                            style: GoogleFonts.plusJakartaSans(
-                              fontSize: 12,
-                              color: isDark
-                                  ? AppColors.textSecondary
-                                  : AppColors.textSecondaryLight,
-                            ),
-                            maxLines: 2,
-                            overflow: TextOverflow.ellipsis,
-                          ),
-                        ],
-                      ),
+                      child: second != null
+                          ? _buildModuleCard(context, second, isDark)
+                          : const SizedBox.shrink(),
                     ),
                   ],
                 ),
-                const SizedBox(height: 12),
-                Container(
-                  padding: const EdgeInsets.only(top: 12),
-                  decoration: BoxDecoration(
-                    border: Border(
-                      top: BorderSide(
-                        color: isDark
-                            ? AppColors.borderSubtle
-                            : AppColors.borderLightClean,
-                      ),
-                    ),
-                  ),
-                  child: Row(
-                    children: [
-                      Expanded(
-                        child: Text(
-                          mode,
-                          maxLines: 1,
-                          overflow: TextOverflow.ellipsis,
-                          style: GoogleFonts.plusJakartaSans(
-                            fontSize: 12,
-                            fontWeight: FontWeight.w500,
-                            color: isDark
-                                ? AppColors.textSecondary
-                                : AppColors.textSecondaryLight,
-                          ),
-                        ),
-                      ),
-                      const SizedBox(width: 8),
-                      ElevatedButton(
-                        onPressed: () => context.push(route),
-                        style: ElevatedButton.styleFrom(
-                          backgroundColor: isDark
-                              ? AppColors.textPrimary
-                              : AppColors.primaryLimeLight,
-                          foregroundColor:
-                              isDark ? const Color(0xFF131313) : Colors.white,
-                          padding: const EdgeInsets.symmetric(
-                            horizontal: 16,
-                            vertical: 8,
-                          ),
-                          minimumSize: Size.zero,
-                          tapTargetSize: MaterialTapTargetSize.shrinkWrap,
-                        ),
-                        child: Text(
-                          'Start',
-                          style: GoogleFonts.barlowCondensed(
-                            fontSize: 13,
-                            fontWeight: FontWeight.w600,
-                            letterSpacing: 0.2,
-                          ),
-                        ),
-                      ),
-                    ],
-                  ),
-                ),
-              ],
+              ),
             ),
-          ),
-        );
-      }).toList(),
+          );
+        }
+        return Column(children: rows);
+      },
     );
   }
 
-  /// Stats as numbers: label, figure, caption. No icons, no decoration.
-  Widget _buildTelemetryGrid(BuildContext context, UserProfile user, bool isDark) {
+  Widget _buildModuleCard(
+    BuildContext context,
+    CognitiveGameMeta mod,
+    bool isDark,
+  ) {
+    return GameShowcaseCard(
+      game: mod,
+      useActionLabelButton: false,
+      bannerHeight: 104,
+      onLaunch: () => context.push(mod.route),
+    );
+  }
+
+  /// Stats grid: Focus Rate, Total XP, Streak, Today's Drills.
+  Widget _buildTelemetryGrid(
+    BuildContext context,
+    UserProfile user,
+    DailyWorkoutService daily,
+    bool isDark,
+  ) {
     final focus = (user.mentalEnergy * 100).toInt();
 
-    return Row(
+    return Column(
       children: [
-        Expanded(
-          child: _buildStatCard(
-            isDark: isDark,
-            label: 'Focus rate',
-            value: '$focus%',
-            caption: 'Cognitive focus',
-          ),
+        Row(
+          children: [
+            Expanded(
+              child: _buildStatCard(
+                isDark: isDark,
+                label: 'Focus rate',
+                value: '$focus%',
+                caption: 'Cognitive focus',
+              ),
+            ),
+            const SizedBox(width: 12),
+            Expanded(
+              child: _buildStatCard(
+                isDark: isDark,
+                label: 'Total XP',
+                value: '${user.totalXp}',
+                caption: 'Lifetime points',
+              ),
+            ),
+          ],
         ),
-        const SizedBox(width: 12),
-        Expanded(
-          child: _buildStatCard(
-            isDark: isDark,
-            label: 'Total XP',
-            value: '${user.totalXp}',
-            caption: 'Lifetime points',
-          ),
+        const SizedBox(height: 12),
+        Row(
+          children: [
+            Expanded(
+              child: _buildStatCard(
+                isDark: isDark,
+                label: 'Active Streak',
+                value: '${user.currentStreak}d',
+                caption: 'Best ${user.bestStreak}d',
+              ),
+            ),
+            const SizedBox(width: 12),
+            Expanded(
+              child: _buildStatCard(
+                isDark: isDark,
+                label: 'Today Drills',
+                value: '${daily.completedToday}',
+                caption: '${user.totalExercisesCompleted} lifetime',
+              ),
+            ),
+          ],
         ),
       ],
     );
@@ -920,7 +1209,9 @@ class _HomeScreenState extends State<HomeScreen> {
               fontSize: 24,
               fontWeight: FontWeight.w600,
               fontFeatures: const [FontFeature.tabularFigures()],
-              color: isDark ? AppColors.textPrimary : AppColors.textPrimaryLight,
+              color: isDark
+                  ? AppColors.textPrimary
+                  : AppColors.textPrimaryLight,
             ),
           ),
           const SizedBox(height: 4),

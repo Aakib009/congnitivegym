@@ -1,15 +1,20 @@
 import 'dart:async';
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:go_router/go_router.dart';
 
+import '../models/daily_workout.dart';
 import '../models/observation_challenge.dart';
 import '../routes/app_router.dart';
 import '../services/exercise_scoring_service.dart';
 import '../services/observation_challenge_service.dart';
+import '../services/personal_best_service.dart';
 import '../services/progress_service.dart';
+import '../services/sound_service.dart';
 import '../utils/app_colors.dart';
 import '../utils/app_constants.dart';
 import '../widgets/custom_button.dart';
+import '../widgets/game_hud.dart';
 import '../widgets/gym_card.dart';
 import '../widgets/observation_scene_painter.dart';
 
@@ -82,6 +87,7 @@ class _ObservationChallengeScreenState
   // Quiz State
   int _currentQuestionIndex = 0;
   final Map<int, int> _userAnswers = {}; // Question index -> Selected option index
+  bool _isPaused = false;
   bool _isSubmitting = false;
   bool _hasRecordedCompletion = false;
 
@@ -92,6 +98,7 @@ class _ObservationChallengeScreenState
   DateTime? _challengeStartedAt;
   String? _challengeAttemptId;
   ExerciseScoreResult? _lastScoreResult;
+  PersonalBestDiff? _lastPbDiff;
 
   @override
   void initState() {
@@ -283,6 +290,8 @@ class _ObservationChallengeScreenState
       _selectedDurationSeconds = initialSeconds;
       _stage = ObservationStage.memorize;
       _remainingSeconds = initialSeconds;
+      _isPaused = false;
+      _lastPbDiff = null;
     });
 
     _timer?.cancel();
@@ -291,6 +300,7 @@ class _ObservationChallengeScreenState
         timer.cancel();
         return;
       }
+      if (_isPaused) return;
       if (_remainingSeconds > 1) {
         setState(() {
           _remainingSeconds--;
@@ -305,7 +315,38 @@ class _ObservationChallengeScreenState
     });
   }
 
+  Future<void> _handlePause() async {
+    if (_isPaused ||
+        (_stage != ObservationStage.memorize &&
+            _stage != ObservationStage.quiz)) {
+      return;
+    }
+    setState(() => _isPaused = true);
+    final action = await showGamePauseDialog(
+      context,
+      gameTitle: 'Observation Challenge',
+    );
+    if (!mounted) return;
+    switch (action) {
+      case GamePauseAction.resume:
+        setState(() => _isPaused = false);
+        break;
+      case GamePauseAction.restart:
+        setState(() => _isPaused = false);
+        _loadNewChallenge(_challenge.id);
+        break;
+      case GamePauseAction.exit:
+        if (context.canPop()) {
+          context.pop();
+        } else {
+          context.go(AppRouter.gamesRoute);
+        }
+        break;
+    }
+  }
+
   void _selectOption(int optionIndex) {
+    SoundService.instance.playCardClick();
     setState(() {
       _userAnswers[_currentQuestionIndex] = optionIndex;
     });
@@ -350,8 +391,22 @@ class _ObservationChallengeScreenState
           idempotencyKey: _challengeAttemptId,
         );
 
+        final pbDiff = await PersonalBestService.instance.recordOutcome(
+          exerciseType: 'observation_challenge',
+          score: result.performanceScore,
+          accuracy: result.accuracy,
+          durationSeconds: durationSeconds,
+          clearedSubId: (result.accuracy ?? 0.0) >= 80.0 ? _challenge.id : null,
+        );
+
         if (mounted) {
+          if (pbDiff.hasAnyRecord) {
+            SoundService.instance.playPersonalBestFanfare();
+          } else {
+            SoundService.instance.playRewardSuccess();
+          }
           setState(() {
+            _lastPbDiff = pbDiff;
             _stage = ObservationStage.results;
           });
         }
@@ -388,23 +443,62 @@ class _ObservationChallengeScreenState
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
     final isDark = theme.brightness == Brightness.dark;
+    final canPause =
+        _stage == ObservationStage.memorize || _stage == ObservationStage.quiz;
 
-    return Scaffold(
-      appBar: AppBar(
-        title: Text(_challenge.title),
-        centerTitle: true,
-        actions: [
-          IconButton(
-            icon: const Icon(Icons.refresh_rounded),
-            tooltip: 'Next Random Challenge',
-            onPressed: () => _loadNewChallenge(),
+    return CallbackShortcuts(
+      bindings: {
+        const SingleActivator(LogicalKeyboardKey.digit1): () {
+          if (_stage == ObservationStage.quiz) _selectOption(0);
+        },
+        const SingleActivator(LogicalKeyboardKey.digit2): () {
+          if (_stage == ObservationStage.quiz) _selectOption(1);
+        },
+        const SingleActivator(LogicalKeyboardKey.digit3): () {
+          if (_stage == ObservationStage.quiz) _selectOption(2);
+        },
+        const SingleActivator(LogicalKeyboardKey.digit4): () {
+          if (_stage == ObservationStage.quiz) _selectOption(3);
+        },
+        const SingleActivator(LogicalKeyboardKey.enter): () {
+          if (_stage == ObservationStage.quiz &&
+              _userAnswers[_currentQuestionIndex] != null &&
+              !_isSubmitting &&
+              !_hasRecordedCompletion) {
+            _nextQuestion();
+          }
+        },
+        const SingleActivator(LogicalKeyboardKey.escape): () {
+          if (canPause) _handlePause();
+        },
+      },
+      child: Focus(
+        autofocus: true,
+        child: Scaffold(
+          appBar: AppBar(
+            title: Text(_challenge.title),
+            centerTitle: true,
+            actions: [
+              if (canPause)
+                IconButton(
+                  key: const ValueKey('obs-pause-button'),
+                  icon: const Icon(Icons.pause_circle_outline_rounded),
+                  tooltip: 'Pause',
+                  onPressed: _handlePause,
+                ),
+              IconButton(
+                icon: const Icon(Icons.refresh_rounded),
+                tooltip: 'Next Random Challenge',
+                onPressed: () => _loadNewChallenge(),
+              ),
+            ],
           ),
-        ],
-      ),
-      body: SafeArea(
-        child: AnimatedSwitcher(
-          duration: AppConstants.animNormal,
-          child: _buildCurrentStageView(theme, isDark),
+          body: SafeArea(
+            child: AnimatedSwitcher(
+              duration: AppConstants.animNormal,
+              child: _buildCurrentStageView(theme, isDark),
+            ),
+          ),
         ),
       ),
     );
@@ -849,6 +943,7 @@ class _ObservationChallengeScreenState
       padding: const EdgeInsets.all(20.0),
       child: Column(
         children: [
+          if (_lastPbDiff != null) PersonalBestBanner(diff: _lastPbDiff!),
           const SizedBox(height: 10),
 
           Container(
@@ -938,6 +1033,34 @@ class _ObservationChallengeScreenState
           ),
 
           const SizedBox(height: 20),
+
+          // Memorized scene thumbnail for visual comparison
+          GymCard(
+            padding: const EdgeInsets.all(10),
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Text(
+                  'Scene reference',
+                  style: theme.textTheme.labelMedium?.copyWith(
+                    color: AppColors.memoryBlue,
+                    fontWeight: FontWeight.w600,
+                  ),
+                ),
+                const SizedBox(height: 8),
+                SizedBox(
+                  height: 170,
+                  width: double.infinity,
+                  child: ObservationSceneWidget(
+                    imagePath: _challenge.imagePath,
+                    sceneType: _challenge.sceneType,
+                  ),
+                ),
+              ],
+            ),
+          ),
+
+          const SizedBox(height: 16),
 
           // Answer Review Breakdown Title
           Align(

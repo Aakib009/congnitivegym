@@ -328,6 +328,7 @@ class AnalyticsService extends ChangeNotifier {
       'Story Builder': storyCount,
       'Observation Challenge': obsCount,
       'Sequence Master': sequenceCount,
+      'Spot the Difference': spotCount,
       'Scenario Lab': scenarioCount,
       'Debate Arena': debateCount,
     };

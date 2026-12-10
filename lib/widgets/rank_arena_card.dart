@@ -52,20 +52,37 @@ class RankArenaCard extends StatelessWidget {
           // Integrated Card Header: Cognitive Arena
           Row(
             children: [
-              const Text(
-                '🧠',
-                style: TextStyle(fontSize: 18),
+              DecoratedBox(
+                decoration: BoxDecoration(
+                  color: currentRank.primaryColor.withAlpha(isDark ? 28 : 18),
+                  borderRadius: BorderRadius.circular(6),
+                  border: Border.all(
+                    color: currentRank.primaryColor.withAlpha(110),
+                  ),
+                ),
+                child: Padding(
+                  padding: const EdgeInsets.all(5),
+                  child: Icon(
+                    Icons.shield_outlined,
+                    size: 15,
+                    color: currentRank.primaryColor,
+                  ),
+                ),
               ),
               const SizedBox(width: 8),
-              Text(
-                'Cognitive Arena',
-                style: GoogleFonts.barlowCondensed(
-                  fontSize: 18,
-                  fontWeight: FontWeight.w600,
-                  letterSpacing: 0.2,
-                  color: isDark
-                      ? AppColors.textPrimary
-                      : AppColors.textPrimaryLight,
+              Flexible(
+                child: Text(
+                  'Cognitive Arena',
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  style: GoogleFonts.barlowCondensed(
+                    fontSize: 18,
+                    fontWeight: FontWeight.w700,
+                    letterSpacing: 0.3,
+                    color: isDark
+                        ? AppColors.textPrimary
+                        : AppColors.textPrimaryLight,
+                  ),
                 ),
               ),
             ],
@@ -219,7 +236,9 @@ class RankArenaCard extends StatelessWidget {
                 return Container(
                   padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 8),
                   decoration: BoxDecoration(
-                    color: isDark ? AppColors.groundDark : Colors.white,
+                    color: isDark
+                        ? AppColors.surfaceContainerLowest
+                        : AppColors.groundLight,
                     borderRadius: BorderRadius.circular(8),
                     border: Border.all(
                       color: isDark ? AppColors.borderDark : AppColors.borderLightClean,
@@ -306,7 +325,7 @@ class RankArenaCard extends StatelessWidget {
       child: Container(
         padding: const EdgeInsets.symmetric(vertical: 6, horizontal: 4),
         decoration: BoxDecoration(
-          color: isDark ? AppColors.groundDark : Colors.white,
+          color: isDark ? AppColors.surfaceContainerLowest : AppColors.groundLight,
           borderRadius: BorderRadius.circular(6),
           border: Border.all(
             color: color.withAlpha(70),

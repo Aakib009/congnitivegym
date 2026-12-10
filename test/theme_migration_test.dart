@@ -6,11 +6,11 @@ void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
 
   group('ThemeService Migration & Persistence Tests', () {
-    test('Defaults to Light theme when no preference is saved', () async {
+    test('Defaults to Dark theme when no preference is saved', () async {
       SharedPreferences.setMockInitialValues({});
       await ThemeService.instance.init();
 
-      expect(ThemeService.instance.currentTheme, AppThemeMode.light);
+      expect(ThemeService.instance.currentTheme, AppThemeMode.dark);
     });
 
     test('Safely migrates legacy "forest" preference to Dark without touching unrelated data', () async {

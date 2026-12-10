@@ -134,6 +134,368 @@ class SequenceMasterService {
     );
   }
 
+  /// Generates an unlimited stream of fresh procedural sequence challenges
+  /// algorithmically for Endless / Blitz Survival mode.
+  static SequenceMasterQuestion generateProceduralQuestion({
+    SequenceMasterDifficulty difficulty = SequenceMasterDifficulty.medium,
+    SequenceCategory? category,
+    Random? random,
+    int sequenceIndex = 0,
+  }) {
+    final rng = random ?? Random();
+    final chosenCategory =
+        category ??
+        SequenceCategory.values[rng.nextInt(SequenceCategory.values.length)];
+
+    final _Seed seed;
+    switch (chosenCategory) {
+      case SequenceCategory.number:
+        seed = _buildProceduralNumberSeed(difficulty, rng);
+        break;
+      case SequenceCategory.alphabet:
+        seed = _buildProceduralAlphabetSeed(difficulty, rng);
+        break;
+      case SequenceCategory.mixed:
+        seed = _buildProceduralMixedSeed(difficulty, rng);
+        break;
+      case SequenceCategory.visual:
+        seed = _buildProceduralVisualSeed(difficulty, rng);
+        break;
+    }
+
+    return _buildQuestion(
+      difficulty: difficulty,
+      id: 'proc_${difficulty.name}_${chosenCategory.name}_${sequenceIndex}_${rng.nextInt(999999)}',
+      seed: seed,
+      random: rng,
+    );
+  }
+
+  static _Seed _buildProceduralNumberSeed(
+    SequenceMasterDifficulty difficulty,
+    Random rng,
+  ) {
+    final len = difficulty == SequenceMasterDifficulty.hard ? 6 : 5;
+    final ruleKind = difficulty == SequenceMasterDifficulty.easy
+        ? rng.nextInt(2)
+        : rng.nextInt(4);
+
+    final terms = <int>[];
+    String explanation;
+
+    if (ruleKind == 0) {
+      // Linear arithmetic (+step or -step)
+      final start = 2 + rng.nextInt(18);
+      final step = (2 + rng.nextInt(9)) * (rng.nextBool() ? 1 : -1);
+      final adjStart = step < 0 ? start + (-step * len) : start;
+      for (int i = 0; i < len; i++) {
+        terms.add(adjStart + (step * i));
+      }
+      explanation = step >= 0
+          ? 'Each number increases by $step.'
+          : 'Each number decreases by ${-step}.';
+    } else if (ruleKind == 1) {
+      // Alternating two-step rule (+a, -b)
+      int curr = 10 + rng.nextInt(15);
+      final a = 3 + rng.nextInt(6);
+      final b = 1 + rng.nextInt(2);
+      for (int i = 0; i < len; i++) {
+        terms.add(curr);
+        curr += (i % 2 == 0) ? a : -b;
+      }
+      explanation = 'Alternating rule: add $a, then subtract $b.';
+    } else if (ruleKind == 2) {
+      // Growing difference (+d, +2d, +3d...)
+      int curr = 2 + rng.nextInt(7);
+      final base = 2 + rng.nextInt(4);
+      for (int i = 0; i < len; i++) {
+        terms.add(curr);
+        curr += base * (i + 1);
+      }
+      explanation = 'Differences grow by +$base each step (+$base, +${base * 2}, +${base * 3}...).';
+    } else {
+      // Offset squares (n^2 + k)
+      final shift = 1 + rng.nextInt(4);
+      final offset = rng.nextInt(6);
+      for (int i = 0; i < len; i++) {
+        final n = shift + i;
+        terms.add(n * n + offset);
+      }
+      explanation = offset == 0
+          ? 'Consecutive perfect squares.'
+          : 'Consecutive squares plus $offset (n² + $offset).';
+    }
+
+    return _formatNumericSeed(
+      category: SequenceCategory.number,
+      rawTerms: terms,
+      difficulty: difficulty,
+      explanation: explanation,
+      rng: rng,
+      formatter: (v) => '$v',
+    );
+  }
+
+  static _Seed _buildProceduralAlphabetSeed(
+    SequenceMasterDifficulty difficulty,
+    Random rng,
+  ) {
+    final len = difficulty == SequenceMasterDifficulty.hard ? 6 : 5;
+    final forward = rng.nextBool();
+    final step = difficulty == SequenceMasterDifficulty.easy
+        ? (1 + rng.nextInt(2))
+        : (2 + rng.nextInt(2));
+    final maxStart = 25 - (step * (len - 1));
+    final startIdx = maxStart > 0 ? rng.nextInt(maxStart + 1) : 0;
+
+    final indices = <int>[
+      for (int i = 0; i < len; i++)
+        forward ? (startIdx + i * step) : (startIdx + (len - 1 - i) * step),
+    ];
+
+    final seqStr = indices.map((idx) => String.fromCharCode(65 + idx)).toList();
+    final explanation = forward
+        ? 'Each letter advances +$step in the alphabet.'
+        : 'Each letter moves backward -$step in the alphabet.';
+
+    return _formatStringSeed(
+      category: SequenceCategory.alphabet,
+      rawSeq: seqStr,
+      difficulty: difficulty,
+      explanation: explanation,
+      distractorBuilder: (correctIdxList) {
+        final c1 = indices[correctIdxList[0]];
+        String ch(int code) =>
+            String.fromCharCode(65 + code.clamp(0, 25));
+        if (correctIdxList.length == 1) {
+          final deltas = [-2, -1, 1, 2, 3];
+          final res = <List<String>>[];
+          for (final d in deltas) {
+            final cand = ch((c1 + d) % 26);
+            if (cand != seqStr[correctIdxList[0]] &&
+                !res.any((r) => r[0] == cand)) {
+              res.add([cand]);
+              if (res.length == 3) break;
+            }
+          }
+          return res;
+        }
+        final c2 = indices[correctIdxList[1]];
+        return [
+          [ch((c1 + 1) % 26), seqStr[correctIdxList[1]]],
+          [seqStr[correctIdxList[0]], ch((c2 + 1) % 26)],
+          [ch((c1 - 1 + 26) % 26), ch((c2 - 1 + 26) % 26)],
+        ];
+      },
+      rng: rng,
+    );
+  }
+
+  static _Seed _buildProceduralMixedSeed(
+    SequenceMasterDifficulty difficulty,
+    Random rng,
+  ) {
+    final len = difficulty == SequenceMasterDifficulty.hard ? 6 : 5;
+    final letterStep = 1 + rng.nextInt(2);
+    final numStart = 1 + rng.nextInt(8);
+    final numStep = 2 + rng.nextInt(5);
+    final maxLetterStart = 25 - (letterStep * (len - 1));
+    final letterStart = rng.nextInt(maxLetterStart + 1);
+
+    final letters = <int>[
+      for (int i = 0; i < len; i++) letterStart + i * letterStep,
+    ];
+    final numbers = <int>[
+      for (int i = 0; i < len; i++) numStart + i * numStep,
+    ];
+    final rawSeq = <String>[
+      for (int i = 0; i < len; i++)
+        '${String.fromCharCode(65 + letters[i])}${numbers[i]}',
+    ];
+
+    return _formatStringSeed(
+      category: SequenceCategory.mixed,
+      rawSeq: rawSeq,
+      difficulty: difficulty,
+      explanation:
+          'Letters advance by +$letterStep while numbers increase by +$numStep.',
+      distractorBuilder: (correctIdxList) {
+        String pair(int l, int n) =>
+            '${String.fromCharCode(65 + l.clamp(0, 25))}$n';
+        final i0 = correctIdxList[0];
+        if (correctIdxList.length == 1) {
+          return [
+            [pair(letters[i0] + 1, numbers[i0])],
+            [pair(letters[i0], numbers[i0] + numStep)],
+            [pair((letters[i0] - 1).clamp(0, 25), numbers[i0] + 1)],
+          ];
+        }
+        final i1 = correctIdxList[1];
+        return [
+          [pair(letters[i0] + 1, numbers[i0]), rawSeq[i1]],
+          [rawSeq[i0], pair(letters[i1], numbers[i1] + 2)],
+          [
+            pair(letters[i0], numbers[i0] + 1),
+            pair(letters[i1] + 1, numbers[i1]),
+          ],
+        ];
+      },
+      rng: rng,
+    );
+  }
+
+  static _Seed _buildProceduralVisualSeed(
+    SequenceMasterDifficulty difficulty,
+    Random rng,
+  ) {
+    const shapes = ['●', '▲', '■', '◆', '○', '△', '□'];
+    final pool = List<String>.of(shapes)..shuffle(rng);
+    final cycleLen = 3 + rng.nextInt(2); // 3 or 4 shape cycle
+    final cycle = pool.take(cycleLen).toList();
+    final totalLen = difficulty == SequenceMasterDifficulty.hard ? 8 : 6;
+    final rawSeq = <String>[
+      for (int i = 0; i < totalLen; i++) cycle[i % cycle.length],
+    ];
+
+    return _formatStringSeed(
+      category: SequenceCategory.visual,
+      rawSeq: rawSeq,
+      difficulty: difficulty,
+      explanation: 'A repeating $cycleLen-symbol cycle: ${cycle.join(' ')}.',
+      distractorBuilder: (correctIdxList) {
+        final i0 = correctIdxList[0];
+        final altShapes = pool.where((s) => s != rawSeq[i0]).toList();
+        if (correctIdxList.length == 1) {
+          return [
+            [altShapes[0]],
+            [altShapes[1]],
+            [altShapes[2]],
+          ];
+        }
+        final i1 = correctIdxList[1];
+        final alt1 = pool.firstWhere((s) => s != rawSeq[i1]);
+        final alt2 = pool.lastWhere((s) => s != rawSeq[i0]);
+        return [
+          [altShapes[0], rawSeq[i1]],
+          [rawSeq[i0], alt1],
+          [alt2, alt1],
+        ];
+      },
+      rng: rng,
+    );
+  }
+
+  static _Seed _formatNumericSeed({
+    required SequenceCategory category,
+    required List<int> rawTerms,
+    required SequenceMasterDifficulty difficulty,
+    required String explanation,
+    required Random rng,
+    required String Function(int) formatter,
+  }) {
+    final blankIndices = _pickBlankIndices(rawTerms.length, difficulty, rng);
+    final seq = <String>[
+      for (int i = 0; i < rawTerms.length; i++)
+        blankIndices.contains(i)
+            ? SequenceMasterQuestion.blankToken
+            : formatter(rawTerms[i]),
+    ];
+    final correct = [for (final idx in blankIndices) formatter(rawTerms[idx])];
+    final distractors = <List<String>>[];
+    final used = <String>{SequenceMasterQuestion.formatValues(correct)};
+
+    final offsets = [
+      [1, 1],
+      [-1, 2],
+      [2, -1],
+      [3, 2],
+      [-2, -2],
+      [4, 3],
+    ];
+    for (final off in offsets) {
+      final candidate = [
+        for (int b = 0; b < blankIndices.length; b++)
+          formatter(rawTerms[blankIndices[b]] + off[b % 2]),
+      ];
+      final key = SequenceMasterQuestion.formatValues(candidate);
+      if (used.add(key)) {
+        distractors.add(candidate);
+        if (distractors.length == 3) break;
+      }
+    }
+
+    return _Seed(
+      category: category,
+      sequence: seq,
+      correctValues: correct,
+      distractors: distractors,
+      explanation: explanation,
+    );
+  }
+
+  static _Seed _formatStringSeed({
+    required SequenceCategory category,
+    required List<String> rawSeq,
+    required SequenceMasterDifficulty difficulty,
+    required String explanation,
+    required List<List<String>> Function(List<int> blankIndices)
+    distractorBuilder,
+    required Random rng,
+  }) {
+    final blankIndices = _pickBlankIndices(rawSeq.length, difficulty, rng);
+    final seq = <String>[
+      for (int i = 0; i < rawSeq.length; i++)
+        blankIndices.contains(i)
+            ? SequenceMasterQuestion.blankToken
+            : rawSeq[i],
+    ];
+    final correct = [for (final idx in blankIndices) rawSeq[idx]];
+    final built = distractorBuilder(blankIndices);
+
+    // Ensure 3 distinct distractors different from correct
+    final used = <String>{SequenceMasterQuestion.formatValues(correct)};
+    final distractors = <List<String>>[];
+    for (final item in built) {
+      final label = SequenceMasterQuestion.formatValues(item);
+      if (used.add(label)) {
+        distractors.add(item);
+        if (distractors.length == 3) break;
+      }
+    }
+    var guard = 0;
+    while (distractors.length < 3 && guard < 20) {
+      guard++;
+      final fallback = [
+        for (int i = 0; i < correct.length; i++) '${correct[i]}$guard',
+      ];
+      final label = SequenceMasterQuestion.formatValues(fallback);
+      if (used.add(label)) distractors.add(fallback);
+    }
+
+    return _Seed(
+      category: category,
+      sequence: seq,
+      correctValues: correct,
+      distractors: distractors,
+      explanation: explanation,
+    );
+  }
+
+  static List<int> _pickBlankIndices(
+    int length,
+    SequenceMasterDifficulty difficulty,
+    Random rng,
+  ) {
+    if (difficulty == SequenceMasterDifficulty.hard) {
+      return [length - 2, length - 1];
+    }
+    if (difficulty == SequenceMasterDifficulty.easy) {
+      return [length - 1];
+    }
+    // Medium alternates trailing blank or middle blank
+    return rng.nextBool() ? [length - 1] : [length - 2];
+  }
+
   static const Map<SequenceMasterDifficulty, List<_Seed>> _bank = {
     SequenceMasterDifficulty.easy: [
       _Seed(
